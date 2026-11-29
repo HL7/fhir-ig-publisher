@@ -34,7 +34,7 @@ These are the conventions the maintainer asks for in review that the code alone 
 ## Showing that a change works
 
 - Performance claims need numbers from US Core, UTG and ten other widely used IGs, since one IG can hide a slowdown in another. Run each three ways: master, the branch on an empty cache, and the branch a second time with no edits. Report build time and cache size on disk, measure again after a rebase, and credit each speed-up to the change that made it.
-- A change that can affect IG output needs a regression check across the ecosystem: build every IG that build.fhir.org built in the last 60 days (`dateISO8601` in https://build.fhir.org/ig/qas.json) with master and with the branch, and show that the output and QA results don't change except where intended. Give timings with `-threads 0` too, so the gain everyone gets is visible.
+- A change that can affect IG output needs a regression check across the ecosystem: build every IG that build.fhir.org built in the last 60 days (`dateISO8601` in https://build.fhir.org/ig/qas.json) with master and with the branch, and show that the output and QA results don't change except where intended. Where a cloud environment is available, run it there, spread across as many VMs as it offers, since that many builds take too long on one machine. Give timings with `-threads 0` too, so the gain everyone gets is visible.
 - The PR description must match what the code does, because it will be checked against it. Explain why, not only what.
 
 ## Pull requests
