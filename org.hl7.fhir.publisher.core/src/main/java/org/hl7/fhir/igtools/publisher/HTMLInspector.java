@@ -69,6 +69,7 @@ import org.hl7.fhir.utilities.validation.ValidationMessage.Source;
 import org.hl7.fhir.utilities.xhtml.*;
 import org.hl7.fhir.utilities.xhtml.XhtmlNode.Location;
 import org.hl7.fhir.validation.BaseValidator.BooleanHolder;
+import org.hl7.fhir.utilities.filesystem.ManagedFileAccess;
 
 public class HTMLInspector {
   public class XhtmlNodeHolder {
@@ -665,8 +666,8 @@ public class HTMLInspector {
   }
 
   public void saveFile(LoadedFile lf, XhtmlNode x) throws IOException {
-    new File(lf.getFilename()).delete();
-    try (FileOutputStream f = new FileOutputStream(lf.getFilename())) {
+    ManagedFileAccess.file(lf.getFilename()).delete();
+    try (FileOutputStream f = ManagedFileAccess.outStream(lf.getFilename())) {
       new XhtmlComposer(XhtmlComposer.HTML).composeDocument(f, x);
     }
   }
@@ -682,8 +683,8 @@ public class HTMLInspector {
       cache.remove(s);
   }
 
-  private void listFiles(String folder, List<String> loadList) {
-    for (File f : new File(folder).listFiles()) {
+  private void listFiles(String folder, List<String> loadList) throws IOException {
+    for (File f : ManagedFileAccess.file(folder).listFiles()) {
       if (!Utilities.startsWithInList(f.getAbsolutePath(), exceptions)) {
         if (f.isDirectory()) {
           listFiles(f.getAbsolutePath(), loadList);
@@ -698,10 +699,22 @@ public class HTMLInspector {
     }
   }
 
-  private void loadFile(String s, String base, List<ValidationMessage> messages) {
+  /**
+   * Whether a file that a page links to exists, as far as the build is allowed to know: a link to a file outside the
+   * folders the build's file access is limited to (see ManagedFileAccess) is treated as not there
+   */
+  private static boolean fileExists(String path) {
+    try {
+      return ManagedFileAccess.file(path).exists();
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
+  private void loadFile(String s, String base, List<ValidationMessage> messages) throws IOException {
     log.logDebugMessage(ILoggingService.LogCategory.HTML, "Load "+s);
 
-    File f = new File(s);
+    File f = ManagedFileAccess.file(s);
     Boolean hl7State = null;
     XhtmlNode x = null;
     boolean htmlName = f.getName().endsWith(".html") || f.getName().endsWith(".xhtml") || f.getName().endsWith(".svg");
@@ -776,7 +789,7 @@ public class HTMLInspector {
   }
 
   private static boolean startsWithTag(File f) throws IOException {
-    try (Reader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+    try (Reader r = new BufferedReader(new InputStreamReader(ManagedFileAccess.inStream(f), StandardCharsets.UTF_8))) {
       int c;
       do {
         c = r.read();
@@ -1447,7 +1460,7 @@ public class HTMLInspector {
    * their structure, so it is not useful to raise heading structure errors against them.
    */
   private static final List<String> BUILD_REPORT_PAGES = Arrays.asList(
-          "qa.html", "qa.min.html", "qa-tx.html", "qa-txservers.html", "qa-dep.html", "qa-ipreview.html");
+          "qa.html", "qa.min.html", "qa-tx.html", "qa-txservers.html", "qa-dep.html", "qa-ipreview.html", "qa-experimental.html");
 
   private boolean isBuildReportPage(String path) {
     return path != null && BUILD_REPORT_PAGES.contains(path);
@@ -1821,18 +1834,11 @@ public class HTMLInspector {
       subFolder = filename.substring(rootFolder.length()+1);
       subFolder = subFolder.substring(0, subFolder.lastIndexOf(File.separator));
     }
+    // where a local reference lands, relative to the output root (null if it isn't a local reference)
+    String rootRef = rootRelativeRef(filename, rref);
     // full-ig.zip doesn't exist yet
-    String fixedRef = null;
-    if (subFolder == null) {
-      if ("full-ig.zip".equals(ref)) {
-        return true;
-      }
-      fixedRef = rref;
-    } else {
-      if ("../full-ig.zip".equals(ref)) {
-        return true;
-      }
-      fixedRef = rref.length() > 3 ? rref.substring(3) : rref;
+    if ("full-ig.zip".equals(rootRef)) {
+      return true;
     }
     if (Utilities.existsInList(ref, isSubFolder ? "../qa.html" : "qa.html",
             "http://hl7.org/fhir", "http://hl7.org", "http://www.hl7.org", "http://hl7.org/fhir/search.cfm") ||
@@ -1845,7 +1851,8 @@ public class HTMLInspector {
     if (filename != null && filename.contains("searchform.html") && ref.equals("history.html")) {
       return true;
     }
-    if (manual.contains(rref)) {
+    // files provided manually are at the root, so a relative reference has to land there, not just have the right name
+    if (rootRef != null ? manual.contains(rootRef) : manual.contains(rref)) {
       return true;
     }
     if (rref.startsWith("http://build.fhir.org/ig/FHIR/fhir-tools-ig") || rref.startsWith("http://build.fhir.org/ig/FHIR/ig-guidance")) { // always allowed to refer to tooling or IG Guidance IG build location
@@ -1884,7 +1891,7 @@ public class HTMLInspector {
     }
 
     if (Utilities.isAbsoluteFileName(ref)) {
-      if (new File(ref).exists()) {
+      if (fileExists(ref)) {
         addExternalReference(ExternalReferenceType.FILE, ref, parent == null ? x : parent, filename);
         return true;
       }
@@ -1908,12 +1915,12 @@ public class HTMLInspector {
     // a local file may have been created by some poorly tracked process, so we'll consider that as a possible
     if (!Utilities.isAbsoluteUrl(rref) && !rref.contains("..") && filename != null) { // .. is security check. Maybe there's some ways it could be valid, but we're not interested for now
       String fname = buildRef(new File(filename).getParent(), rref);
-      if (new File(fname).exists()) {
+      if (fileExists(fname)) {
         return true;
       }
     }
 
-    if (comparisonFiles.contains(fixedRef)) {
+    if (rootRef != null && comparisonFiles.contains(rootRef)) {
       return true;
     }
     // external terminology resources
@@ -2074,6 +2081,39 @@ public class HTMLInspector {
   //    return sm;
   //  }
 
+  /**
+   * The path a local reference resolves to, relative to the root of the output, taking the folder of the page
+   * it appears in into account (e.g. 'package.tgz' from en/downloads.html is 'en/package.tgz').
+   *
+   * @return null if the reference isn't a relative local reference, or if it goes above the root
+   */
+  private String rootRelativeRef(String filename, String ref) {
+    if (ref == null || filename == null || !filename.startsWith(rootFolder) || ref.startsWith("#") || ref.startsWith("/") || ref.contains(":")) {
+      return null;
+    }
+    if (ref.contains("#")) {
+      ref = ref.substring(0, ref.indexOf("#"));
+    }
+    List<String> parts = new ArrayList<>();
+    String[] folders = filename.substring(rootFolder.length()).replace(File.separatorChar, '/').split("/");
+    for (int i = 0; i < folders.length - 1; i++) { // last is the file name
+      if (!folders[i].isEmpty()) {
+        parts.add(folders[i]);
+      }
+    }
+    for (String s : ref.split("/")) {
+      if ("..".equals(s)) {
+        if (parts.isEmpty()) {
+          return null;
+        }
+        parts.remove(parts.size() - 1);
+      } else if (!s.isEmpty() && !".".equals(s)) {
+        parts.add(s);
+      }
+    }
+    return String.join("/", parts);
+  }
+
   private String makeLocal(String filename) {
     if (filename.startsWith(rootFolder))
       return filename.substring(rootFolder.length()+1);
@@ -2100,8 +2140,10 @@ public class HTMLInspector {
     if (ref.startsWith("./")) {
       ref = ref.substring(2);
     }
-    if (!resolved)
-      resolved = manual.contains(ref);
+    if (!resolved) {
+      String rootRef = rootRelativeRef(filename, ref);
+      resolved = rootRef != null ? manual.contains(rootRef) : manual.contains(ref);
+    }
     if (!resolved && specs != null){
       for (SpecMapManager spec : specs) {
         resolved = resolved || (spec.getBase() != null && spec.hasImage(ref));
@@ -2134,7 +2176,7 @@ public class HTMLInspector {
       }
     }
     if (resolved) {
-      if (!Utilities.startsWithInList(ref, "icon_", "icon-", "tbl_", "data:", "cc0.png", "external.png", "assets/images/") && !ref.contains("hl7.org"))
+      if (!Utilities.startsWithInList(ref, "icon_", "conf-", "icon-", "tbl_", "data:", "cc0.png", "external.png", "assets/images/") && !ref.contains("hl7.org"))
         if (ref.startsWith("http://") || ref.startsWith("https://")) {
           addExternalReference(ExternalReferenceType.IMG, ref, src, filename);
         } else {

@@ -12,7 +12,6 @@ import org.hl7.fhir.igtools.publisher.modules.IPublisherModule;
 import org.hl7.fhir.igtools.publisher.realm.RealmBusinessRules;
 import org.hl7.fhir.igtools.renderers.BaseRenderer;
 import org.hl7.fhir.igtools.renderers.ValidationPresenter;
-import org.hl7.fhir.igtools.spreadsheets.MappingSpace;
 import org.hl7.fhir.igtools.templates.Template;
 import org.hl7.fhir.igtools.templates.TemplateManager;
 import org.hl7.fhir.igtools.web.PublisherConsoleLogger;
@@ -169,6 +168,7 @@ public class PublisherFields {
     List<ContactDetail> contacts;
     List<UsageContext> contexts;
     List<String> binaryPaths = new ArrayList<String>();
+    List<String> imageSourceDirs = new ArrayList<String>();
     MarkdownType copyright;
     List<CodeableConcept> jurisdictions;
     Enumeration<ImplementationGuide.SPDXLicense> licenseInfo;
@@ -296,6 +296,11 @@ public class PublisherFields {
      * (headings, page language).
      */
     boolean accessibilityChecks = false;
+    /**
+     * Whether the XML, JSON and Turtle HTML renderings of instances have hyperlinks, from the IG parameter
+     * 'instance-hyperlinks' (yes | no | examples-only). Defaults to yes, as before the parameter existed.
+     */
+    PublisherUtils.InstanceHyperlinksMode instanceHyperlinks = PublisherUtils.InstanceHyperlinksMode.YES;
     long maxMemory = 0;
     String oidRoot;
     IniFile oidIni;
