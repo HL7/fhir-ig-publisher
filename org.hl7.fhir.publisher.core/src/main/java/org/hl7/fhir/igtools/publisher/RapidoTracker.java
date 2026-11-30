@@ -21,7 +21,6 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
@@ -372,14 +371,14 @@ public class RapidoTracker {
           return false;
         }
       }
+      // also when this process has them parsed: the saved state has to stay one that another process can use
+      for (String h : j.forceArray("expansions").asStrings()) {
+        if (!expansionFile(h).exists()) {
+          return false;
+        }
+      }
     } catch (IOException e) {
       return false; // an output somewhere the build's file access doesn't reach
-    }
-    // also when this process has them parsed: the saved state has to stay one that another process can use
-    for (String h : j.forceArray("expansions").asStrings()) {
-      if (!expansionFile(h).exists()) {
-        return false;
-      }
     }
     return true;
   }
@@ -1061,7 +1060,7 @@ public class RapidoTracker {
       return false;
     }
     byte[] start = stateStart(id).getBytes(StandardCharsets.UTF_8);
-    try (FileInputStream in = new FileInputStream(f)) {
+    try (FileInputStream in = ManagedFileAccess.inStream(f)) {
       return Arrays.equals(start, in.readNBytes(start.length));
     } catch (IOException e) {
       return false;
@@ -1076,7 +1075,7 @@ public class RapidoTracker {
   static void writeState(JsonObject state, File f) throws IOException {
     // written next to the file and then moved over it, so that a build that is killed while it saves leaves the state
     // of the build before it (which the build tracker says isn't to be used) and not half of this one
-    File tmp = new File(f.getPath()+".tmp");
+    File tmp = ManagedFileAccess.file(f.getPath()+".tmp");
     // as the JSON writer writes it, but written as it goes: the state of a large IG is tens of MB, and made as one
     // string (and then as bytes) first, it took seconds, at the end of each build
     try {
@@ -1254,8 +1253,8 @@ public class RapidoTracker {
 
   // ---- journaled expansions --------------------------------------------------------------------------------------------
 
-  private File expansionFile(String hash) {
-    return new File(expansionDir, hash+".json");
+  private File expansionFile(String hash) throws IOException {
+    return ManagedFileAccess.file(expansionDir, hash+".json");
   }
 
   /**
@@ -1267,7 +1266,7 @@ public class RapidoTracker {
     File f = expansionFile(hash);
     if (!f.exists()) {
       FileUtilities.createDirectory(expansionDir);
-      File tmp = new File(Utilities.path(expansionDir, hash+"."+UUID.randomUUID()+".tmp"));
+      File tmp = ManagedFileAccess.file(Utilities.path(expansionDir, hash+"."+UUID.randomUUID()+".tmp"));
       try {
         Files.write(tmp.toPath(), json.getBytes(StandardCharsets.UTF_8));
         move(tmp, f);
@@ -1297,9 +1296,10 @@ public class RapidoTracker {
   }
 
   private ValueSet readExpansionFile(String hash) {
-    File f = expansionFile(hash);
+    File f = null;
     ValueSet vs = null;
     try {
+      f = expansionFile(hash);
       String json = new String(read(f), StandardCharsets.UTF_8);
       if (hash.equals(new Hasher().add(json).finish())) {
         vs = readExpansion(new JsonParser(pf.context.getModelContext()), json);
@@ -1307,15 +1307,15 @@ public class RapidoTracker {
     } catch (Exception e) {
       // as for a file that doesn't hold what was written
     }
-    if (vs == null) {
+    if (vs == null && f != null) {
       f.delete();
     }
     return vs;
   }
 
   /** removes the expansions (and what a killed build left of one) that the state just saved doesn't refer to */
-  private void removeExpansionsExcept(Set<String> used) {
-    File[] list = new File(expansionDir).listFiles();
+  private void removeExpansionsExcept(Set<String> used) throws IOException {
+    File[] list = ManagedFileAccess.file(expansionDir).listFiles();
     if (list != null) {
       for (File f : list) {
         String n = f.getName();
@@ -1363,7 +1363,7 @@ public class RapidoTracker {
     /** the stamp of the file, or null if it isn't a file, or the file system doesn't say */
     static FileStamp of(String path) {
       try {
-        Path p = Paths.get(path);
+        Path p = ManagedFileAccess.file(path).toPath();
         if (UNIX) {
           Map<String, Object> a = Files.readAttributes(p, "unix:isRegularFile,size,lastModifiedTime,ctime,ino,dev");
           if (!Boolean.TRUE.equals(a.get("isRegularFile"))) {
@@ -1408,7 +1408,11 @@ public class RapidoTracker {
    * state. null if it can't be told
    */
   private FileStamp clock() {
-    return clock(new File(new File(stateFile).getParentFile(), "clock"));
+    try {
+      return clock(ManagedFileAccess.file(ManagedFileAccess.file(stateFile).getParent(), "clock"));
+    } catch (IOException e) {
+      return null;
+    }
   }
 
   static FileStamp clock(File f) {
