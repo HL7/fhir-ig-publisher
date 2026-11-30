@@ -1575,7 +1575,7 @@ public class RapidoTracker {
   /** size and time of the last change of a file, or null if it isn't one */
   static String fileStamp(String path) {
     try {
-      BasicFileAttributes a = Files.readAttributes(new File(path).toPath(), BasicFileAttributes.class);
+      BasicFileAttributes a = Files.readAttributes(ManagedFileAccess.file(path).toPath(), BasicFileAttributes.class);
       return a.isRegularFile() ? a.size()+"@"+a.lastModifiedTime().to(TimeUnit.NANOSECONDS) : null;
     } catch (IOException | InvalidPathException e) {
       return null;
