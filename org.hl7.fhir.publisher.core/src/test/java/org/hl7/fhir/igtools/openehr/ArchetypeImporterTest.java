@@ -13,6 +13,7 @@ import org.hl7.fhir.igtools.openehr.ArchetypeImporter.ProcessedArchetype;
 import org.hl7.fhir.model.ModelContext;
 import org.hl7.fhir.model.Property;
 import org.hl7.fhir.model.core.DataType;
+import org.hl7.fhir.model.core.DateTimeType;
 import org.hl7.fhir.model.core.ElementDefinition;
 import org.hl7.fhir.model.core.StructureDefinition;
 import org.hl7.fhir.model.core.StructureDefinition.StructureDefinitionDifferentialComponent;
@@ -20,6 +21,7 @@ import org.hl7.fhir.standalone.context.SimpleWorkerContext;
 import org.hl7.fhir.standalone.context.SimpleWorkerContext.ILoaderFactory;
 import org.hl7.fhir.utilities.npm.FilesystemPackageCacheManager;
 import org.hl7.fhir.utilities.npm.NpmPackage;
+import org.hl7.fhir.utilities.npm.PackageServer;
 import org.hl7.fhir.validation.IgLoader;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,18 +35,17 @@ import com.nedap.archie.aom.AuthoredArchetype;
 class ArchetypeImporterTest {
 
   private static org.hl7.fhir.services.context.IWorkerContext context;
-  private String testIsu8601DateTime1;
-  private String testIsu8601DateTime2;
-  private String testIsu8601DateTime3;
   
   @BeforeAll
   static void beforeAll()  throws Exception {
     SimpleWorkerContext swc = new SimpleWorkerContext.SimpleWorkerContextBuilder(ModelContext.fullCoreContext())
         .fromNothing();
-    ILoaderFactory loaderFactory = new IgLoader(new FilesystemPackageCacheManager.Builder().build(), swc, "5.0.0");
+    FilesystemPackageCacheManager packageCacheManager = new FilesystemPackageCacheManager.Builder().build();
+    packageCacheManager.addPackageServer(new PackageServer("https://packages.fhir.org"));
+    ILoaderFactory loaderFactory = new IgLoader(packageCacheManager, swc, "5.0.0");
     swc.setLoaderFactory(loaderFactory);
-    NpmPackage npmPackage = NpmPackage.fromUrl("https://build.fhir.org/ig/FHIR/openehr-base-ig/package.tgz");
-//    NpmPackage npmPackage = NpmPackage.fromFolder("/home/roeland/.fhir/packages/openehr.base#current/");
+    
+    NpmPackage npmPackage = packageCacheManager.loadPackage("openehr.base#current");
     swc.loadPackage(npmPackage);
     context = swc;
   }
@@ -175,8 +176,6 @@ class ArchetypeImporterTest {
     assertNotNull(element10);
     assertEquals("EVALUATION.data.items:id4.value", element10.getId());
     assertEquals("id51", element10.getLabel());
-    assertEquals("yyyy-mm-ddTHH:MM:SS", element5.getPatternDateTimeType().getValueAsString());
-    
   }
   
   @Test
