@@ -4009,7 +4009,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     if (pf.imageSourceDirs.isEmpty()) {
       return;
     }
-    logMessage("Render Image Sources");
+    logMessage("Render Image Sources (layout: "+(ImageSourceRenderer.usesGraphviz() ? "Graphviz" : "smetana - no Graphviz found")+")");
     List<ImageSourceRenderer.ImageIssue> issues = new ArrayList<>();
     List<ImageSourceRenderer.RenderedImage> images = new ImageSourceRenderer().render(pf.imageSourceDirs, issues);
     Map<String, ImageSourceRenderer.RenderedImage> done = new HashMap<>();

@@ -7,6 +7,7 @@ import java.io.OutputStream;
 import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -20,6 +21,8 @@ import net.sourceforge.plantuml.FileFormat;
 import net.sourceforge.plantuml.FileFormatOption;
 import net.sourceforge.plantuml.SourceStringReader;
 import net.sourceforge.plantuml.core.Diagram;
+import net.sourceforge.plantuml.crash.ReportLog;
+import net.sourceforge.plantuml.dot.GraphvizUtils;
 import net.sourceforge.plantuml.error.PSystemError;
 import net.sourceforge.plantuml.preproc.Defines;
 
@@ -34,8 +37,10 @@ import net.sourceforge.plantuml.preproc.Defines;
  * line if there is one, else the source file's name, with _001, _002... for the second and later images from the same
  * file. All images go into one folder, whichever sub-folder their source is in.
  *
- * Layout is always PlantUML's own java one (smetana), so the output doesn't depend on whether Graphviz happens to be
- * installed.
+ * Layout is Graphviz (dot) when PlantUML can find a working one - an installed Graphviz, or on Windows the one inside
+ * PlantUML's jar - as the templates' plantuml.jar did, since dot does layouts PlantUML's own java one (smetana) can't
+ * (smetana has no orthogonal lines: skinparam linetype ortho is ignored). Without Graphviz, the layout is smetana, so
+ * the diagrams still render.
  *
  * Security: PlantUML runs in its SANDBOX profile, so it can't read any file, or anything from the web, itself (the
  * PlantUML standard library, !include &lt;...&gt;, is inside its jar, and still works). Diagrams can !include files in
@@ -103,8 +108,24 @@ public class ImageSourceRenderer {
     }
   }
 
-  private static final List<String> CONFIG = Arrays.asList("!pragma layout smetana");
+  private static final List<String> SMETANA = Arrays.asList("!pragma layout smetana");
   private static final int MAX_INCLUDE_DEPTH = 20;
+  private static Boolean graphviz;
+
+  /**
+   * Whether PlantUML can lay diagrams out with Graphviz (dot) here: the check PlantUML's -testdot does, which runs dot.
+   * Decided once
+   */
+  public static synchronized boolean usesGraphviz() {
+    if (graphviz == null) {
+      try {
+        graphviz = GraphvizUtils.addDotStatus(new ReportLog(), false) == 0;
+      } catch (Throwable e) {
+        graphviz = false;
+      }
+    }
+    return graphviz;
+  }
 
   /**
    * PlantUML fixes its security profile the first time anything uses it - which might be core rendering an
@@ -183,7 +204,7 @@ public class ImageSourceRenderer {
       return;
     }
     FileFormatOption format = new FileFormatOption(FileFormat.SVG, false); // false: no metadata (the source) in the svg
-    SourceStringReader reader = new SourceStringReader(Defines.createWithFileName(source), String.join("\n", exp.lines), "UTF-8", CONFIG);
+    SourceStringReader reader = new SourceStringReader(Defines.createWithFileName(source), String.join("\n", exp.lines), "UTF-8", usesGraphviz() ? Collections.emptyList() : SMETANA);
     String fileName = source.getName();
     fileName = fileName.substring(0, fileName.lastIndexOf('.'));
     int unnamed = 0;
