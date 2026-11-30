@@ -522,9 +522,9 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
    * (the template's folder, which the build makes from the template)
    */
   private boolean isWatched(String folder) throws IOException {
-    java.nio.file.Path p = new File(folder).getCanonicalFile().toPath();
+    java.nio.file.Path p = ManagedFileAccess.file(folder).getCanonicalFile().toPath();
     for (String w : new String[] {"input", "fsh", "fsh-generated", "template"}) {
-      if (p.startsWith(new File(Utilities.path(pf.rootDir, w)).getCanonicalFile().toPath())) {
+      if (p.startsWith(ManagedFileAccess.file(Utilities.path(pf.rootDir, w)).getCanonicalFile().toPath())) {
         return true;
       }
     }
@@ -622,7 +622,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     regeneratingPages = true;
     try {
       for (FetchedFile f : pages) {
-        File src = new File(f.getPath());
+        File src = ManagedFileAccess.file(f.getPath());
         f.setSource(FileUtilities.fileToBytes(src));
         f.setTime(src.lastModified());
         List<String> dsts = pageOutputPaths(f);
@@ -641,7 +641,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
           if (!pf.allOutputs.remove(dst.toLowerCase())) {
             throw new IOException("The page " + f.getPath() + " was not written to " + dst + " before");
           }
-          File df = new File(dst);
+          File df = ManagedFileAccess.file(dst);
           before.add(df.isFile() ? FileUtilities.fileToBytes(df) : null);
         }
         int count = pf.allOutputs.size();
@@ -658,7 +658,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         }
         f.trim();
         for (int i = 0; i < dsts.size(); i++) {
-          File df = new File(dsts.get(i));
+          File df = ManagedFileAccess.file(dsts.get(i));
           if (!df.exists() || !Arrays.equals(before.get(i), FileUtilities.fileToBytes(df))) {
             res.add(dsts.get(i));
           }
