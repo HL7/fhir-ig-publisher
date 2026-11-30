@@ -160,7 +160,7 @@ public class ArchetypeImporter {
       try {
         archetype = load14(new ByteArrayInputStream(cnt));
       } catch (Exception e14) {
-        throw new FHIRException("Error reading "+name+". ADL 1.4: "+e14.getMessage());
+        throw new FHIRException("Error reading "+name+". ADL 1.4: "+e14.getMessage(), e14);
       }
     } else if ("adls".equals(contentType)) {
       try {
@@ -184,7 +184,7 @@ public class ArchetypeImporter {
       try {
         archetype = load14(new ByteArrayInputStream(cnt));
       } catch (Exception e14) {
-        throw new FHIRException("Error reading "+adlName+". ADL 1.4: "+e14.getMessage());
+        throw new FHIRException("Error reading "+adlName+". ADL 1.4: "+e14.getMessage(), e14);
       }
     } else if ("adls".equals(contentType)) {
       try {
@@ -538,7 +538,7 @@ public class ArchetypeImporter {
         }
       }
       
-    } else {
+    } else if (c.getConstraint().size() > 1){
       System.out.println("not done yet "+c.getClass().getSimpleName()+" ("+c.getRmTypeName()+"): "+path+"."+name+",  Constraints "+c.getConstraint() +", Pattern Constraints "+c.getPatternConstraint()+" in file: "+adlName);
     }
     if(c.getPatternConstraint() != null) {
@@ -547,9 +547,6 @@ public class ArchetypeImporter {
     
     buildDefinition(c, ed);
   }
-
-
-
 
   private void mapCDate(List<ElementDefinition> defns, String path, String name, String id, String sn, CDate c, String adlName) {
     ElementDefinition ed = new ElementDefinition(context.getModelContext(), path+"."+name);
