@@ -481,6 +481,7 @@ class TemplateManagerTest {
       ini.append(t).append(" = ").append(t).append("\n");
     }
     write("ig.ini", ini.toString());
+    allowOverrides();
     TemplateManager tm = manager();
     tm.setTrustTemplate("all"); // these templates run scripts, which locally needs the user's trust
     tm.loadTemplateOverrides(new IniFile(dir.resolve("ig.ini").toString()), dir.toString());
