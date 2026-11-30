@@ -7,7 +7,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -30,6 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 import org.hl7.fhir.utilities.Utilities;
+import org.hl7.fhir.utilities.filesystem.ManagedFileAccess;
 import org.hl7.fhir.utilities.validation.ValidationMessage;
 
 /**
@@ -265,7 +265,7 @@ public class PageRebuild {
    * output folder
    */
   public void afterJekyll() throws IOException {
-    outputAfterJekyll = list(Paths.get(pf.outputDir));
+    outputAfterJekyll = list(ManagedFileAccess.file(pf.outputDir).toPath());
     jekyllOutputs = new HashSet<>(outputAfterJekyll.keySet());
   }
 
@@ -274,7 +274,7 @@ public class PageRebuild {
    * (e.g. a page's front matter gives it another name now): what the package step wrote lists them
    */
   public void checkJekyllOutputs() throws IOException {
-    if (!list(Paths.get(pf.outputDir)).keySet().equals(jekyllOutputs)) {
+    if (!list(ManagedFileAccess.file(pf.outputDir).toPath()).keySet().equals(jekyllOutputs)) {
       throw new IOException("Jekyll wrote other files than in the last build");
     }
   }
@@ -285,14 +285,14 @@ public class PageRebuild {
    */
   public void afterPackage() throws IOException {
     capture();
-    Path out = Paths.get(pf.outputDir);
+    Path out = ManagedFileAccess.file(pf.outputDir).toPath();
     Map<Path, Stamp> now = list(out);
     for (Path p : outputAfterJekyll.keySet()) {
       if (!now.containsKey(p)) {
         notReusable("the package step deleted " + p);
       }
     }
-    stashFolder = Files.createTempDirectory("ig-watch-");
+    stashFolder = ManagedFileAccess.createTempDirectory("ig-watch-").toPath();
     keepUntilExit(stashFolder);
     for (Map.Entry<Path, Stamp> e : now.entrySet()) {
       if (!e.getValue().sameAs(outputAfterJekyll.get(e.getKey()))) {
@@ -356,7 +356,7 @@ public class PageRebuild {
     }
     List<FetchedFile> res = new ArrayList<>();
     for (Path p : changes.getModified()) {
-      String path = new File(p.toString()).getCanonicalPath();
+      String path = ManagedFileAccess.fromPath(p).getCanonicalPath();
       if (isResourceTranslation(path)) {
         reason.add(p + " is read as a translation of the resources" + (!translatedPages(path).isEmpty() ? ", and of a page" : ""));
         return null;
@@ -388,7 +388,7 @@ public class PageRebuild {
         return null;
       }
       // for an edit to a translation, the page's own source too
-      if (readByScripts(path) || readByScripts(new File(f.getPath()).getCanonicalPath())) {
+      if (readByScripts(path) || readByScripts(ManagedFileAccess.file(f.getPath()).getCanonicalPath())) {
         reason.add(p + " is read by the template's scripts");
         return null;
       }
@@ -407,7 +407,7 @@ public class PageRebuild {
         reason.add(p + " had content that depends on the resources");
         return null;
       }
-      if (!isPlainContent(Files.readAllBytes(p))) {
+      if (!isPlainContent(RapidoTracker.read(ManagedFileAccess.fromPath(p)))) {
         reason.add(p + " has content that depends on the resources");
         return null;
       }
@@ -423,9 +423,9 @@ public class PageRebuild {
    * PublisherIGLoader.findTranslations() and loadTranslationSupplements())
    */
   private boolean isResourceTranslation(String path) throws IOException {
-    String parent = new File(path).getParent();
+    String parent = ManagedFileAccess.file(path).getParent();
     for (String ts : pf.translationSources) {
-      if (new File(Utilities.path(pf.rootDir, ts)).getCanonicalPath().equals(parent)) {
+      if (ManagedFileAccess.file(Utilities.path(pf.rootDir, ts)).getCanonicalPath().equals(parent)) {
         return true;
       }
     }
@@ -449,13 +449,13 @@ public class PageRebuild {
    * it is in the language's translation sources, if it is there (see PublisherGenerator.loadTranslationSource())
    */
   private List<FetchedFile> translatedPages(String path) throws IOException {
-    String name = new File(path).getName();
+    String name = ManagedFileAccess.file(path).getName();
     Set<FetchedFile> res = new LinkedHashSet<>();
     for (String l : pageLanguages) {
       for (String ts : pf.translationSourcesFor(l)) {
         for (FetchedFile f : pf.fileList) {
-          if (f.getLoadPath() != null && name.equals(new File(f.getLoadPath()).getName()) && isPage(f)
-              && new File(Utilities.path(pf.rootDir, ts, f.getLoadPath())).getCanonicalPath().equals(path)) {
+          if (f.getLoadPath() != null && name.equals(fileName(f.getLoadPath())) && isPage(f)
+              && ManagedFileAccess.file(Utilities.path(pf.rootDir, ts, f.getLoadPath())).getCanonicalPath().equals(path)) {
             // (pages from outside the input folder are found by their name alone: more than one may have it)
             res.add(f);
           }
@@ -463,6 +463,11 @@ public class PageRebuild {
       }
     }
     return new ArrayList<>(res);
+  }
+
+  /** the last part of the path, as File.getName() gives it, without making a File of it */
+  private static String fileName(String path) {
+    return path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf(File.separatorChar)) + 1);
   }
 
   private static boolean isTemplatePage(FetchedFile f) {
@@ -476,7 +481,7 @@ public class PageRebuild {
   /** Whether the file is one that the template's scripts read, or in a folder they read */
   private boolean readByScripts(String path) throws IOException {
     for (String in : scriptInputs) {
-      if (new File(in).getCanonicalPath().equals(path)) {
+      if (ManagedFileAccess.file(in).getCanonicalPath().equals(path)) {
         return true;
       }
     }
@@ -485,7 +490,7 @@ public class PageRebuild {
 
   private static boolean isInFolder(String path, Collection<String> folders) throws IOException {
     for (String folder : folders) {
-      String c = new File(folder).getCanonicalPath();
+      String c = ManagedFileAccess.file(folder).getCanonicalPath();
       if (path.startsWith(c + File.separator)) {
         return true;
       }
@@ -542,9 +547,9 @@ public class PageRebuild {
    * exception if something else in it changed
    */
   public void prepareTemp(Collection<String> changed) throws IOException {
-    Path temp = Paths.get(pf.tempDir);
+    Path temp = ManagedFileAccess.file(pf.tempDir).toPath();
     for (String s : changed) {
-      Path rel = temp.relativize(Paths.get(s));
+      Path rel = temp.relativize(ManagedFileAccess.file(s).toPath());
       Stamp st = stamp(temp.resolve(rel));
       if (!tempFiles.containsKey(rel) || st == null) {
         throw new IOException("Page output " + s + " was not in the temp folder before");
@@ -578,7 +583,7 @@ public class PageRebuild {
 
   /** Puts back the files that the package step wrote to the output folder (Jekyll has removed them) */
   public void restorePackageOutputs() throws IOException {
-    Path out = Paths.get(pf.outputDir);
+    Path out = ManagedFileAccess.file(pf.outputDir).toPath();
     for (Path p : stashed) {
       Path dst = out.resolve(p);
       Files.createDirectories(dst.getParent());
@@ -648,10 +653,10 @@ public class PageRebuild {
    * to (see PublisherIGLoader.setUpWatchOutput()), which the sync empties of what it moves into the output folder
    */
   private Map<Path, Stamp> listTemp(Set<Path> folders) throws IOException {
-    Path temp = Paths.get(pf.tempDir);
+    Path temp = ManagedFileAccess.file(pf.tempDir).toPath();
     Set<Path> skip = new HashSet<>();
     skip.add(temp.resolve(RAPIDO_STATE).toAbsolutePath().normalize());
-    skip.add(Paths.get(pf.outputDir).toAbsolutePath().normalize());
+    skip.add(ManagedFileAccess.file(pf.outputDir).toPath().toAbsolutePath().normalize());
     // Jekyll's cache (the temp folder is its source): Jekyll checks what it finds there itself, and writes it all again
     // when its configuration changed since the last run (e.g. a build without -watch, which writes to another folder),
     // so it is neither what Jekyll saw nor something to remove
