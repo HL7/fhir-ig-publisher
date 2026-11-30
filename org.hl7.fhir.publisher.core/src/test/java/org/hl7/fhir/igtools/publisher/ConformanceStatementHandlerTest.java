@@ -379,6 +379,35 @@ class ConformanceStatementHandlerTest {
     assertEquals("req1", req.getStatementList().get(0).getKey());
   }
 
+  @Test
+  void skipsRequirementsWhenClausesExistOnlyInTranslationLanguage(@TempDir Path dir) throws Exception {
+    IWorkerContext context = mock(IWorkerContext.class);
+    when(context.getLocale()).thenReturn(Locale.ENGLISH);
+    when(context.getFHIRVersion()).thenReturn("5.0.0");
+    ConformanceStatementHandler handler = new ConformanceStatementHandler(null, context, null, List.of("en", "fr"), false, null);
+    ImplementationGuide ig = new ImplementationGuide();
+    ig.setUrl("http://example.org/ig/ImplementationGuide/example");
+    handler.setup(ig);
+    handler.setDefaultLang("en");
+    handler.setTranslationLangs(List.of("fr"));
+    handler.setReqFolder(dir.toString());
+
+    LoadedFile source = mock(LoadedFile.class);
+    source.filename = dir.resolve("fr").resolve("page.html").toString();
+    source.path = "fr/page.html";
+    XhtmlNode div = new XhtmlNode(NodeType.Element, "div");
+    div.addTag("p").tx("\u00a7req1:Implementations SHALL respect units.\u00a7");
+    List<ValidationMessage> messages = new ArrayList<>();
+    BooleanHolder hasClauses = new BooleanHolder(false);
+    handler.readConformanceClauses(source, div, hasClauses, new BooleanHolder(false), messages);
+    assertTrue(hasClauses.ok());
+    assertTrue(messages.isEmpty());
+
+    handler.generateRequirementsInstance(messages);
+
+    assertFalse(Files.exists(dir.resolve("Requirements-fromNarrative.json")));
+  }
+
   private static Requirements loadAsSpecialType(byte[] source) throws Exception {
     return (Requirements) VersionConvertorFactory_50_N.convertResource(new org.hl7.fhir.r5.formats.JsonParser(true).parse(source));
   }
