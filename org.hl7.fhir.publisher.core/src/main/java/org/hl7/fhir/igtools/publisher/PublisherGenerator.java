@@ -527,9 +527,9 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
    * (the template's folder, which the build makes from the template)
    */
   private boolean isWatched(String folder) throws IOException {
-    java.nio.file.Path p = new File(folder).getCanonicalFile().toPath();
+    java.nio.file.Path p = ManagedFileAccess.file(folder).getCanonicalFile().toPath();
     for (String w : new String[] {"input", "fsh", "fsh-generated", "template"}) {
-      if (p.startsWith(new File(Utilities.path(pf.rootDir, w)).getCanonicalFile().toPath())) {
+      if (p.startsWith(ManagedFileAccess.file(Utilities.path(pf.rootDir, w)).getCanonicalFile().toPath())) {
         return true;
       }
     }
@@ -627,7 +627,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     regeneratingPages = true;
     try {
       for (FetchedFile f : pages) {
-        File src = new File(f.getPath());
+        File src = ManagedFileAccess.file(f.getPath());
         f.setSource(FileUtilities.fileToBytes(src));
         f.setTime(src.lastModified());
         List<String> dsts = pageOutputPaths(f);
@@ -646,7 +646,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
           if (!pf.allOutputs.remove(dst.toLowerCase())) {
             throw new IOException("The page " + f.getPath() + " was not written to " + dst + " before");
           }
-          File df = new File(dst);
+          File df = ManagedFileAccess.file(dst);
           before.add(df.isFile() ? FileUtilities.fileToBytes(df) : null);
         }
         int count = pf.allOutputs.size();
@@ -663,7 +663,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         }
         f.trim();
         for (int i = 0; i < dsts.size(); i++) {
-          File df = new File(dsts.get(i));
+          File df = ManagedFileAccess.file(dsts.get(i));
           if (!df.exists() || !Arrays.equals(before.get(i), FileUtilities.fileToBytes(df))) {
             res.add(dsts.get(i));
           }
@@ -4349,7 +4349,13 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       for (String newFile: newFileList) {
         if (!newFile.isEmpty()) {
           try {
-            FetchedFile f = this.pf.fetcher.fetch(Utilities.path(this.pf.repoRoot, newFile));
+            String fn = Utilities.path(this.pf.repoRoot, newFile);
+            if (isPublisherOutput(fn)) {
+              // the template says it made a file the publisher made (e.g. the svgs rendered from path-image-source,
+              // which older templates list because they used to render them): it's an output, not a source page
+              continue;
+            }
+            FetchedFile f = this.pf.fetcher.fetch(fn);
             String dir = FileUtilities.getDirectoryForFile(f.getPath());
             String relative = canonicalTempDir.length() > dir.length() ? "" : dir.substring(canonicalTempDir.length());
             if (relative.length() > 0)
@@ -4372,6 +4378,11 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     cleanUpExtensions(pf.publishedIg);
   }
 
+
+  /** whether the publisher has already generated this file in this run (allOutputs holds lower case paths) */
+  private boolean isPublisherOutput(String path) throws IOException {
+    return pf.allOutputs.contains(path.toLowerCase()) || pf.allOutputs.contains(new File(path).getCanonicalPath().toLowerCase());
+  }
 
   /**
    * The diagram sources in the path-image-source folders, rendered to svg in _includes, where the template used to put
@@ -5493,7 +5504,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     String is = "[FHIR]\r\nversion="+version+"\r\n";
     IniFile ini = new IniFile(new ByteArrayInputStream(FileUtilities.stringToBytes(is)));
     ini.setStringProperty("IG", "version", version, null);
-    ini.setStringProperty("IG", "date",  new SimpleDateFormat("yyyyMMddhhmmssZ", new Locale("en", "US")).format(pf.getExecTime().getTime()), null);
+    ini.setStringProperty("IG", "date",  new SimpleDateFormat("yyyyMMddHHmmssZ", new Locale("en", "US")).format(pf.getExecTime().getTime()), null);
     ByteArrayOutputStream b = new ByteArrayOutputStream();
     ini.save(b);
     return b.toByteArray();
@@ -7051,7 +7062,8 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       jp.compose(eNN, bsj, OutputStyle.PRETTY, this.pf.igpkp.getCanonical());
     }
     String path = Utilities.path(this.pf.tempDir, "_includes", r.fhirType()+"-"+r.getId()+".json");
-    FileUtilities.bytesToFile(bsj.toByteArray(), path);
+    // this is included raw by the templates (e.g. layout-ai), so any liquid-like text in the resource (e.g. "{% include x.svg %}" in documentation) must not be run by Jekyll
+    FileUtilities.stringToFile(wrapLiquid(new String(bsj.toByteArray(), StandardCharsets.UTF_8)), path);
     String pathEsc = Utilities.path(this.pf.tempDir, "_includes", r.fhirType()+"-"+r.getId()+".escaped.json");
     XmlEscaper.convert(path, pathEsc);
 

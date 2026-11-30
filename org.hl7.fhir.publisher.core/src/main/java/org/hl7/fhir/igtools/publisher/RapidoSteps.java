@@ -2,11 +2,11 @@ package org.hl7.fhir.igtools.publisher;
 
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.Paths;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.hl7.fhir.utilities.filesystem.ManagedFileAccess;
 import org.hl7.fhir.utilities.json.model.JsonArray;
 import org.hl7.fhir.utilities.json.model.JsonElement;
 import org.hl7.fhir.utilities.json.model.JsonObject;
@@ -152,7 +152,7 @@ public class RapidoSteps {
    */
   public static String stamp(String path) {
     try {
-      BasicFileAttributes a = Files.readAttributes(Paths.get(path), BasicFileAttributes.class);
+      BasicFileAttributes a = Files.readAttributes(ManagedFileAccess.file(path).toPath(), BasicFileAttributes.class);
       if (!a.isRegularFile()) {
         return "not a file: "+System.nanoTime();
       }
