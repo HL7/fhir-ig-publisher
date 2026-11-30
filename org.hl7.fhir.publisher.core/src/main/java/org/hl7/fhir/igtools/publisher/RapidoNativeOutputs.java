@@ -24,6 +24,7 @@ import org.hl7.fhir.igtools.publisher.RapidoDependencyAnalyser.Hasher;
 import org.hl7.fhir.services.elementmodel.Element;
 import org.hl7.fhir.services.utilities.NPMPackageGenerator;
 import org.hl7.fhir.utilities.Utilities;
+import org.hl7.fhir.utilities.filesystem.ManagedFileAccess;
 import org.hl7.fhir.utilities.validation.ValidationMessage;
 import org.hl7.fhir.utilities.xhtml.XhtmlNode;
 
@@ -111,7 +112,7 @@ public class RapidoNativeOutputs {
 
   public RapidoNativeOutputs(String tempDir) throws IOException {
     this.tempDir = tempDir;
-    this.folder = new File(Utilities.path(tempDir, "_rapido", "native"));
+    this.folder = ManagedFileAccess.file(Utilities.path(tempDir, "_rapido", "native"));
   }
 
   /**
@@ -122,8 +123,8 @@ public class RapidoNativeOutputs {
     return f.getLoadPath() != null ? f.getLoadPath() : f.getPath();
   }
 
-  private File recordFile(FetchedFile f) {
-    return new File(folder, new Hasher().add(name(f)).finish() + ".bin");
+  private File recordFile(FetchedFile f) throws IOException {
+    return ManagedFileAccess.file(folder, new Hasher().add(name(f)).finish() + ".bin");
   }
 
   /** before a file's outputs are made again: what is recorded for it no longer describes them */
@@ -154,9 +155,9 @@ public class RapidoNativeOutputs {
   }
 
   /** size and time of the file, or null if it isn't a file that can be read */
-  private static long[] stat(File f) {
+  private static long[] stat(String path) {
     try {
-      BasicFileAttributes a = Files.readAttributes(f.toPath(), BasicFileAttributes.class);
+      BasicFileAttributes a = Files.readAttributes(ManagedFileAccess.file(path).toPath(), BasicFileAttributes.class);
       return a.isRegularFile() ? new long[] {a.size(), a.lastModifiedTime().to(TimeUnit.NANOSECONDS)} : null;
     } catch (IOException | RuntimeException e) {
       return null;
@@ -166,7 +167,7 @@ public class RapidoNativeOutputs {
   /** whether every file the record says the step wrote is still there, with the size and time it had then */
   public boolean filesUnchanged(FileRecord rec) {
     for (Map.Entry<String, long[]> e : rec.written.entrySet()) {
-      long[] now = stat(new File(absolute(e.getKey())));
+      long[] now = stat(absolute(e.getKey()));
       if (now == null || !Arrays.equals(now, e.getValue())) {
         return false;
       }
@@ -190,7 +191,7 @@ public class RapidoNativeOutputs {
       }
     }
     for (Map.Entry<String, long[]> e : rec.written.entrySet()) {
-      long[] s = stat(new File(absolute(e.getKey())));
+      long[] s = stat(absolute(e.getKey()));
       if (s == null) {
         return;
       }
@@ -199,7 +200,7 @@ public class RapidoNativeOutputs {
     Files.createDirectories(folder.toPath());
     File dst = recordFile(f);
     // a name of its own, and not Files.createTempFile: that file would be readable by its owner only
-    Path tmp = new File(folder, dst.getName() + "." + UUID.randomUUID() + ".tmp").toPath();
+    Path tmp = ManagedFileAccess.file(folder, dst.getName() + "." + UUID.randomUUID() + ".tmp").toPath();
     try {
       try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(tmp), 1 << 16))) {
         write(out, f, rec);
@@ -262,7 +263,12 @@ public class RapidoNativeOutputs {
 
   /** what was recorded for the file, or null if there is no record that can be read */
   public FileRecord read(FetchedFile f) {
-    File src = recordFile(f);
+    File src;
+    try {
+      src = recordFile(f);
+    } catch (IOException e) {
+      return null;
+    }
     if (!src.isFile()) {
       return null;
     }
