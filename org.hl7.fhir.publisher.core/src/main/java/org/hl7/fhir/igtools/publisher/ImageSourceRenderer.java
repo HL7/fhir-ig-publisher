@@ -5,6 +5,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -225,9 +226,19 @@ public class ImageSourceRenderer {
         ByteArrayOutputStream os = new ByteArrayOutputStream();
         diagram.exportDiagram(os, i, format);
         int n = index + i;
-        images.add(new RenderedImage(n == 0 ? name+".svg" : name+"_"+String.format("%03d", n)+".svg", os.toByteArray(), source));
+        images.add(new RenderedImage(n == 0 ? name+".svg" : name+"_"+String.format("%03d", n)+".svg", svgNamespace(os.toByteArray()), source));
       }
     }
+  }
+
+  /**
+   * PlantUML makes the svg's elements without a namespace, under an svg root that declares the svg one. Which
+   * serializer writes it out depends on the classpath: in the publisher that's Saxon, which puts xmlns="" on them, so
+   * they aren't svg elements, and the image on its own shows nothing (in a page, where the html parser ignores xmlns,
+   * it's fine). Taking xmlns="" out puts them in the svg namespace, as PlantUML's own command line output has them
+   */
+  private static byte[] svgNamespace(byte[] svg) {
+    return new String(svg, StandardCharsets.UTF_8).replace(" xmlns=\"\"", "").getBytes(StandardCharsets.UTF_8);
   }
 
   /**
