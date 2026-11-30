@@ -512,7 +512,7 @@ public class Template {
     antProject.executeTarget(target);
     if (fileNames!=null) {
       String files = antProject.getProperty(target + ".files");
-      if (!files.isEmpty()) {
+      if (files != null && !files.isEmpty()) {
         String [] fileArray = files.split(";");
         for (int i=0;i<fileArray.length;i++) {
           fileNames.add(fileArray[i]);

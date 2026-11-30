@@ -497,6 +497,50 @@ class TemplateManagerTest {
     }
   }
 
+  /**
+   * A template the IG names by a folder outside the folders the build is limited to (template = D:\\templates\\x,
+   * ../templates/x, #../templates/x) is like an override: it's read only if the user's settings say
+   * "allow-template-overrides": true, and then the build is allowed to read it. The load gets as far as the (broken)
+   * package.json, so the folder was read
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"absolute", "../template-src", "#../template-src"})
+  void aTemplateFolderOutsideTheIGIsReadOnlyIfTheSettingsAllowIt(String template) throws IOException {
+    write("template-src/package/package.json", "{ not json");
+    write("ig/ig.ini", "[IG]\nig = input/ig.xml\n");
+    String ig = folder("ig");
+    String name = template.equals("absolute") ? folder("template-src") : template;
+    try {
+      ManagedFileAccess.setAllowedPaths(List.of(ig));
+      Exception e = assertThrows(Exception.class, () -> manager().loadTemplate(name, ig, "x.y", false, false, false));
+      assertTrue(e.getMessage().contains("outside the IG's folder"), e.getMessage());
+      assertTrue(e.getMessage().contains("\"allow-template-overrides\": true"), e.getMessage());
+
+      allowOverrides();
+      assertBrokenJson(assertThrows(Exception.class, () -> manager().loadTemplate(name, ig, "x.y", false, false, false)));
+      assertTrue(ManagedFileAccess.inAllowedPaths(folder("template-src")));
+    } finally {
+      ManagedFileAccess.setAllowedPaths(Collections.emptyList());
+    }
+  }
+
+  /** on the ci-build, a template outside the IG's folder isn't read, whatever the settings say */
+  @Test
+  void aTemplateFolderOutsideTheIGIsNeverReadOnTheCiBuild() throws IOException {
+    write("template-src/package/package.json", "{ not json");
+    String ig = folder("ig");
+    Files.createDirectories(dir.resolve("ig"));
+    allowOverrides();
+    try {
+      ManagedFileAccess.setAllowedPaths(List.of(ig));
+      Exception e = assertThrows(Exception.class, () -> manager().loadTemplate(folder("template-src"), ig, "x.y", true, false, false));
+      assertTrue(e.getMessage().contains("the ci-build only uses templates in the IG's own folders"), e.getMessage());
+      assertFalse(ManagedFileAccess.inAllowedPaths(folder("template-src")));
+    } finally {
+      ManagedFileAccess.setAllowedPaths(Collections.emptyList());
+    }
+  }
+
   /** ig.ini comes with the IG: its template overrides are only used if the user's own settings say so */
   @ParameterizedTest
   @ValueSource(strings = {"", "{}", "{\"allow-template-overrides\": false}", "{ not json"})

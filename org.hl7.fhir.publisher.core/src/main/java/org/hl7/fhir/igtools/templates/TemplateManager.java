@@ -230,7 +230,11 @@ public class TemplateManager {
    */
   static String trustId(String template, String rootFolder) {
     if (template.startsWith("#")) {
-      return rootFolder == null ? template : Paths.get(rootFolder, template.substring(1)).toAbsolutePath().normalize().toString();
+      String sub = template.substring(1);
+      if (new File(sub).isAbsolute()) {
+        return Paths.get(sub).toAbsolutePath().normalize().toString();
+      }
+      return rootFolder == null ? template : Paths.get(rootFolder, sub).toAbsolutePath().normalize().toString();
     }
     if (new File(template).isAbsolute()) {
       return Paths.get(template).toAbsolutePath().normalize().toString();
@@ -704,8 +708,13 @@ public class TemplateManager {
   private NpmPackage loadPackage(String template, String rootFolder) throws FHIRException, IOException {
     try {
       if (template.startsWith("#")) {
-        File f = ManagedFileAccess.file(Utilities.path(rootFolder, template.substring(1)));
+        // #folder is in the IG's folders, but it can be a path out of them (#../templates/x), or absolute (#C:\\templates\\x)
+        String sub = template.substring(1);
+        String location = (new File(sub).isAbsolute() ? Paths.get(sub) : Paths.get(rootFolder, sub)).toAbsolutePath().normalize().toString();
+        File f = new File(location);
         if (f.exists() && f.isDirectory()) {
+          allowLocalTemplateLocation(template, location);
+          f = ManagedFileAccess.file(location);
           localFolders.add(f.getAbsolutePath()); // first, as for an override
           return NpmPackage.fromFolder(f.getAbsolutePath(), PackageType.IG_TEMPLATE, "output", ".git");
         }
@@ -720,10 +729,13 @@ public class TemplateManager {
       }
       // a URL isn't a file: asking file access about it can fail (it isn't in a folder the build may use, and on Windows
       // it isn't a path at all)
-      File f = Utilities.isURL(template) ? null : ManagedFileAccess.file(template);
-      if (f != null && !f.exists()) {
-        f = ManagedFileAccess.file(Utilities.path(rootFolder, template));
+      String location = Utilities.isURL(template) ? null : localTemplateLocation(template, rootFolder);
+      if (location != null && new File(location).exists()) {
+        allowLocalTemplateLocation(template, location);
+      } else {
+        location = null;
       }
+      File f = location == null ? null : ManagedFileAccess.file(location);
       if (f != null && f.exists()) {
         // trusted locally by where it is, not by the name the IG gives it (see localTrustId())
         localTemplatePaths.put(template, f.toPath().toAbsolutePath().normalize().toString());
@@ -758,6 +770,48 @@ public class TemplateManager {
       e.printStackTrace();
       throw new FHIRException("Error loading template "+template+": "+e.getMessage(), e);
     }
+  }
+
+  /**
+   * Where a template that the IG names by a path (template = ../my-template, D:\\templates\\my-template, a package
+   * file) is: as it is, if it's there, or else relative to the IG's root folder. Looked at directly, not through file
+   * access, since this is how it's decided whether the build may read it (see allowLocalTemplateLocation)
+   */
+  static String localTemplateLocation(String template, String rootFolder) {
+    try {
+      File f = new File(template);
+      if (!f.exists() && rootFolder != null) {
+        f = new File(rootFolder, template);
+      }
+      return f.toPath().toAbsolutePath().normalize().toString();
+    } catch (java.nio.file.InvalidPathException e) {
+      return null; // not a path on this platform
+    }
+  }
+
+  /**
+   * A template in a local folder (or package file) outside the folders the build may use: ig.ini comes with the IG,
+   * so - as with the overrides in ig.ini (see loadTemplateOverrides) - it's read only if the user's fhir-settings.json
+   * says "allow-template-overrides": true, which is only ever set by hand. Then it's added to the folders the build may
+   * use. Never on the ci-build, where the template is in the IG's own folders or is loaded by package id
+   */
+  private void allowLocalTemplateLocation(String template, String location) throws IOException {
+    List<String> allowed = ManagedFileAccess.getAllowedPaths();
+    if (allowed.isEmpty() || ManagedFileAccess.inAllowedPaths(location)) {
+      return;
+    }
+    if (autoMode) {
+      throw new FHIRException("The template '"+template+"' is in "+location+", outside the IG's folder: the ci-build only uses templates in the IG's own folders, or loaded by package id");
+    }
+    if (!allowsTemplateOverrides()) {
+      String settings = getSettingsPath();
+      throw new FHIRException("The template '"+template+"' is in "+location+", outside the IG's folder. ig.ini comes with the IG, so a template outside "
+          + "the IG's folder is only used if your FHIR settings file"+(settings == null ? "" : " ("+settings+")")+" says \""+LocalTemplateTrust.ALLOW_OVERRIDES+"\": true. "
+          + "That's for template development: set it by hand if that's what you're doing, or put the template in the IG's folder");
+    }
+    allowed.add(location);
+    ManagedFileAccess.setAllowedPaths(allowed);
+    logger.logMessage("File access also allowed to the template in "+location+" (outside the IG's folder: \""+LocalTemplateTrust.ALLOW_OVERRIDES+"\" is true in your FHIR settings)");
   }
 
   /**
