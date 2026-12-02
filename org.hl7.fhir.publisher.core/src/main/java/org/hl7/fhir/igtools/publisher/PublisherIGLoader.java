@@ -158,6 +158,7 @@ public class PublisherIGLoader extends PublisherBase {
 
     pf.templateManager = new TemplateManager(pf.pcm, pf.logger);
     pf.templateManager.setTrustTemplate(settings.getTrustTemplate());
+    pf.templateManager.setSourceFolder(settings.getCopiedFrom());
     pf.templateProvider = new IGPublisherLiquidTemplateServices();
     pf.extensionTracker = new ExtensionTracker();
     log("Package Cache: "+ pf.pcm.getFolder());
@@ -1033,10 +1034,18 @@ public class PublisherIGLoader extends PublisherBase {
       checkInsideRoot(pf.tempDir, "temp");
       checkInsideRoot(pf.outputDir, "output");
     }
-    if (pf.template.isDevMode() && !settings.isRapidoMode()) {
-      // (Rapido hashes the template, and clears the temp folder itself when it changes: clearing it here would throw
-      // away what Rapido reuses, in every build with a local template)
-      PublisherUtils.clearFolder(pf.tempDir);
+    if (!settings.isRapidoMode()) {
+      // Every build other than Rapido starts with an empty pages folder (pf.tempDir - temp/pages with the HL7
+      // templates). Nothing a build writes there is reused by the next one, and Jekyll renders whatever it finds
+      // there, so a page or include left behind by an earlier build (an older template, a page since removed) would
+      // otherwise be published again. The rest of temp (qa, diagrams) is kept.
+      // (Rapido hashes the template, and clears the temp folder itself when it changes, and removes what files no
+      // longer write: clearing it here would throw away what Rapido reuses)
+      if (ManagedFileAccess.file(pf.tempDir).getCanonicalPath().equals(ManagedFileAccess.file(Utilities.path(pf.rootDir, "temp")).getCanonicalPath())) {
+        PublisherUtils.clearFolder(pf.tempDir, "qa", "diagrams");
+      } else {
+        PublisherUtils.clearFolder(pf.tempDir);
+      }
     } else {
       File fTempDir = ManagedFileAccess.file(pf.tempDir);
       if (fTempDir.exists()) {
@@ -2281,16 +2290,14 @@ public class PublisherIGLoader extends PublisherBase {
    * runs before ig.ini is read), they're added to the folders the build can use, or the template can't be loaded
    */
   private void allowTemplateOverrideFolders() throws IOException {
-    List<String> allowed = ManagedFileAccess.getAllowedPaths();
-    if (allowed.isEmpty()) {
-      return; // no limit
+    if (!ManagedFileAccess.isLimitedToAllowedPaths()) {
+      return;
     }
     List<String> folders = pf.templateManager.getTemplateOverrideFolders(settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD);
     if (folders.isEmpty()) {
       return;
     }
-    allowed.addAll(folders);
-    ManagedFileAccess.setAllowedPaths(allowed);
+    ManagedFileAccess.addAllowedPaths(folders);
     log("File access also allowed to the template folders in ig.ini: "+String.join(", ", folders));
   }
 
@@ -2359,9 +2366,17 @@ public class PublisherIGLoader extends PublisherBase {
   /**
    * Scripts and programs committed to the IG's repository (see CommittedScriptPermission): for now, they don't stop the
    * build. Those in the root folder that the user hasn't accepted are an error in qa.html (saying they will be refused
-   * in a future version); those in sub-folders, or accepted, are a warning
+   * in a future version); those in sub-folders, or accepted, are a warning.
+   *
+   * Not checked in a publication run (the -publish build, or a build marked -publish-process, such as the draft
+   * build): the publication process never runs the IG's scripts, and by then it's too late for the editors to act on
+   * the message
    */
   private void checkNoCommittedScripts(String root) throws IOException {
+    if (settings.isPublishing() || settings.isPublicationProcess()) {
+      log("Committed scripts and programs are not checked in a publication run");
+      return;
+    }
     CommittedScriptPermission.check(CommittedScriptPermission.findScripts(root), root, settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD,
         settings.isAllowCommittedScripts(), FhirSettings.getFilePath(), msg -> {
           log("Warning: "+msg);
