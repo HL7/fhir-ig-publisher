@@ -278,6 +278,92 @@ class TemplateManagerTest {
     assertTrue(LocalTemplateTrust.isTrusted(settingsFile(), folder("template")));
   }
 
+  /** the same scripted template (see scriptedInPlaceTemplate()) in the IG at ig, and the IG's copy at copy */
+  private Path scriptedTemplateInIGAndCopy(String ig, String copy) throws IOException {
+    Path marker = dir.resolve("marker.txt");
+    for (String f : new String[] {ig, copy}) {
+      write(f + "/template/config.json", "{\"script\": \"scripts/ant.xml\", \"otherScripts\": [], \"targets\": {\"onLoad\": \"onLoad\"}}");
+      write(f + "/template/scripts/ant.xml", "<project name=\"test\">\n<touch file=\"" + marker + "\"/>\n<target name=\"onLoad\"/>\n</project>\n");
+    }
+    return marker;
+  }
+
+  private TemplateManager managerForCopyOf(String ig) {
+    TemplateManager tm = manager();
+    tm.setSourceFolder(folder(ig));
+    return tm;
+  }
+
+  /**
+   * A publication build builds a copy of the IG: its own template is trusted as the one in the folder it was copied
+   * from, which is what the user trusted
+   */
+  @Test
+  void aCopysTemplateIsTrustedAsTheTemplateItWasCopiedFrom() throws IOException {
+    Path marker = scriptedTemplateInIGAndCopy("ig", "copy");
+    LocalTemplateTrust.addTrust(settingsFile(), folder("ig/template"));
+
+    managerForCopyOf("ig").loadTemplate("#template", folder("copy"), "x.y", false, false, false);
+
+    assertTrue(Files.exists(marker));
+  }
+
+  /** ... but only if it's still the same: otherwise, trusting one template would let a different one run */
+  @ParameterizedTest
+  @ValueSource(strings = {"changed", "added", "removed"})
+  void aCopysTemplateThatIsDifferentIsNotTrustedAsTheTemplateItWasCopiedFrom(String change) throws IOException {
+    Path marker = scriptedTemplateInIGAndCopy("ig", "copy");
+    switch (change) {
+      case "changed": write("copy/template/scripts/ant.xml", "<project name=\"other\"/>"); break;
+      case "added": write("copy/template/scripts/more.xml", "<project name=\"other\"/>"); break;
+      default: write("ig/template/scripts/more.xml", "<project name=\"other\"/>"); break; // in the IG, not the copy
+    }
+    LocalTemplateTrust.addTrust(settingsFile(), folder("ig/template"));
+
+    FHIRException e = assertThrows(FHIRException.class, () -> managerForCopyOf("ig").loadTemplate("#template", folder("copy"), "x.y", false, false, false));
+
+    assertTrue(e.getMessage().contains("The template '" + folder("copy/template") + "' runs scripts"), e.getMessage());
+    assertFalse(Files.exists(marker));
+  }
+
+  /** .git isn't copied for a publication build, so it doesn't count as a difference */
+  @Test
+  void aCopysTemplateIsTheSameWithoutGit() throws IOException {
+    Path marker = scriptedTemplateInIGAndCopy("ig", "copy");
+    write("ig/template/.git/HEAD", "ref: refs/heads/main");
+    LocalTemplateTrust.addTrust(settingsFile(), folder("ig/template"));
+
+    managerForCopyOf("ig").loadTemplate("#template", folder("copy"), "x.y", false, false, false);
+
+    assertTrue(Files.exists(marker));
+  }
+
+  /** -trust-template in a publication run records the template it was copied from, not the copy, which is temporary */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void trustingACopysTemplateRecordsTheTemplateItWasCopiedFrom(boolean byFolder) throws IOException {
+    Path marker = scriptedTemplateInIGAndCopy("ig", "copy");
+    TemplateManager tm = managerForCopyOf("ig");
+    tm.setTrustTemplate(byFolder ? folder("ig/template") : "#template");
+
+    tm.loadTemplate("#template", folder("copy"), "x.y", false, false, false);
+
+    assertTrue(Files.exists(marker));
+    assertTrue(LocalTemplateTrust.isTrusted(settingsFile(), folder("ig/template")));
+    assertFalse(LocalTemplateTrust.isTrusted(settingsFile(), folder("copy/template")));
+  }
+
+  /** without the folder it was copied from, a copy's template is just a template in another folder */
+  @Test
+  void aTemplateIsNotTrustedAsATemplateInAnotherFolder() throws IOException {
+    Path marker = scriptedTemplateInIGAndCopy("ig", "copy");
+    LocalTemplateTrust.addTrust(settingsFile(), folder("ig/template"));
+
+    assertThrows(FHIRException.class, () -> manager().loadTemplate("#template", folder("copy"), "x.y", false, false, false));
+
+    assertFalse(Files.exists(marker));
+  }
+
   /** an absolute path is kept as it is (normalised): a # in a folder name isn't a version */
   @Test
   void anAbsolutePathIsTrustedAsItIsEvenWithAHashInIt() {
