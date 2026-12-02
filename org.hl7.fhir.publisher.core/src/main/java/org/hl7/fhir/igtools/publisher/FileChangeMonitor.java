@@ -402,18 +402,26 @@ public class FileChangeMonitor implements Closeable {
       }
     }
 
-    // folders that can't be read, or that are gone by the time they're registered, are skipped
+    // a folder is watched before it's listed, so that a folder made in it meanwhile is either listed or reported by
+    // its event. (walkFileTree lists a folder before preVisitDirectory, and on Windows opening the listing reads it.)
+    // Folders that can't be read, or that are gone by the time they're registered, are skipped
     private void registerRecursive(Path directory) throws IOException {
-      Files.walkFileTree(directory, new SimpleFileVisitor<Path>() {
+      try {
+        registerDirectory(directory);
+      } catch (IOException e) {
+        if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
+          System.out.println("Unable to watch " + directory + ": " + e.getMessage());
+        }
+        return;
+      }
+      recursiveDirs.add(directory.toAbsolutePath().normalize());
+      List<Path> subDirectories = new ArrayList<>();
+      Files.walkFileTree(directory, EnumSet.noneOf(FileVisitOption.class), 1, new SimpleFileVisitor<Path>() {
         @Override
-        public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-          try {
-            registerDirectory(dir);
-          } catch (IOException e) {
-            System.out.println("Unable to watch " + dir + ": " + e.getMessage());
-            return FileVisitResult.SKIP_SUBTREE;
+        public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+          if (attrs.isDirectory()) {
+            subDirectories.add(file);
           }
-          recursiveDirs.add(dir.toAbsolutePath().normalize());
           return FileVisitResult.CONTINUE;
         }
 
@@ -425,6 +433,9 @@ public class FileChangeMonitor implements Closeable {
           return FileVisitResult.CONTINUE;
         }
       });
+      for (Path subDirectory : subDirectories) {
+        registerRecursive(subDirectory);
+      }
     }
 
     // watch the parent folder for the folder to be made; if it's there already (made again before this), watch it now
