@@ -30,6 +30,7 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -79,6 +80,7 @@ public class TemplateManager {
   private String trustTemplate; // -trust-template: a template id, or "all"
   private String settingsPath; // fhir-settings.json: null = FhirSettings.getFilePath()
   private String rootFolder; // the IG's root folder, for the last template loaded
+  private String sourceFolder; // when the IG being built is a copy (a publication build), the folder it was copied from
   // the templates (as named) that were loaded from a local folder or file (other than #folder): where they were loaded from
   private final Map<String, String> localTemplatePaths = new HashMap<>();
 
@@ -211,6 +213,18 @@ public class TemplateManager {
   }
 
   /**
+   * The publication process (-go-publish) builds a copy of the IG in a temporary folder, so a template in the IG's own
+   * folders (#ig-template) is in a different folder every time, and can't be trusted by its folder. This is the folder
+   * the copy was made from: a template in the copy is trusted as the template in the same place in this folder - but
+   * only while the two are the same (the same files, with the same content), so trusting one template can't let a
+   * different one run. Local builds only (local trust isn't asked for on the ci-build, see loadTemplate()). Not a
+   * command line parameter: the publication process sets it for the builds it runs
+   */
+  public void setSourceFolder(String sourceFolder) {
+    this.sourceFolder = Utilities.noString(sourceFolder) ? null : sourceFolder;
+  }
+
+  /**
    * The fhir-settings.json file that records which templates the user trusts. By default, the one FhirSettings uses
    */
   public void setSettingsPath(String settingsPath) {
@@ -252,7 +266,80 @@ public class TemplateManager {
    */
   private String localTrustId(String template) {
     String path = localTemplatePaths.get(template);
-    return path != null ? path : trustId(template, rootFolder);
+    return sourceTrustId(path != null ? path : trustId(template, rootFolder));
+  }
+
+  /**
+   * Where the IG being built is a copy (see setSourceFolder()), a template in the copy is trusted by where it is in the
+   * folder the copy was made from, if it's still the same there. Otherwise (and for templates that aren't in the copy),
+   * the id is unchanged
+   */
+  private String sourceTrustId(String id) {
+    if (sourceFolder == null || rootFolder == null || autoMode) {
+      return id;
+    }
+    Path build;
+    Path p;
+    try {
+      build = Paths.get(rootFolder).toAbsolutePath().normalize();
+      p = Paths.get(id);
+    } catch (InvalidPathException e) {
+      return id; // a package id or a URL
+    }
+    if (!p.isAbsolute() || !p.normalize().startsWith(build) || p.normalize().equals(build)) {
+      return id;
+    }
+    p = p.normalize();
+    Path source = Paths.get(sourceFolder).toAbsolutePath().normalize().resolve(build.relativize(p));
+    try {
+      if (sameContent(p, source)) {
+        return source.toString();
+      }
+    } catch (IOException e) {
+      logger.logMessage("Unable to compare the template folder "+p+" with "+source+": "+e.getMessage());
+      return id;
+    }
+    logger.logMessage("The template "+p+" isn't the same as "+source+", where it was copied from, so it's trusted (or not) as itself");
+    return id;
+  }
+
+  /**
+   * Whether two files or folders are the same: the same files, with the same content. .git is ignored: the publication
+   * process doesn't copy it (see PublicationProcess.cloneToTemp)
+   */
+  static boolean sameContent(Path a, Path b) throws IOException {
+    File fa = ManagedFileAccess.file(a.toString());
+    File fb = ManagedFileAccess.file(b.toString());
+    if (fa.isFile() || fb.isFile()) {
+      return fa.isFile() && fb.isFile() && Files.mismatch(fa.toPath(), fb.toPath()) == -1;
+    }
+    if (!fa.isDirectory() || !fb.isDirectory()) {
+      return false;
+    }
+    Set<String> na = childNames(fa);
+    if (!na.equals(childNames(fb))) {
+      return false;
+    }
+    for (String n : na) {
+      if (!sameContent(a.resolve(n), b.resolve(n))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static Set<String> childNames(File folder) throws IOException {
+    String[] names = folder.list();
+    if (names == null) {
+      throw new IOException("Unable to list "+folder);
+    }
+    Set<String> res = new TreeSet<>();
+    for (String n : names) {
+      if (!".git".equals(n)) {
+        res.add(n);
+      }
+    }
+    return res;
   }
 
   /**
@@ -796,8 +883,7 @@ public class TemplateManager {
    * use. Never on the ci-build, where the template is in the IG's own folders or is loaded by package id
    */
   private void allowLocalTemplateLocation(String template, String location) throws IOException {
-    List<String> allowed = ManagedFileAccess.getAllowedPaths();
-    if (allowed.isEmpty() || ManagedFileAccess.inAllowedPaths(location)) {
+    if (!ManagedFileAccess.isLimitedToAllowedPaths() || ManagedFileAccess.inAllowedPaths(location)) {
       return;
     }
     if (autoMode) {
@@ -809,8 +895,7 @@ public class TemplateManager {
           + "the IG's folder is only used if your FHIR settings file"+(settings == null ? "" : " ("+settings+")")+" says \""+LocalTemplateTrust.ALLOW_OVERRIDES+"\": true. "
           + "That's for template development: set it by hand if that's what you're doing, or put the template in the IG's folder");
     }
-    allowed.add(location);
-    ManagedFileAccess.setAllowedPaths(allowed);
+    ManagedFileAccess.addAllowedPath(location);
     logger.logMessage("File access also allowed to the template in "+location+" (outside the IG's folder: \""+LocalTemplateTrust.ALLOW_OVERRIDES+"\" is true in your FHIR settings)");
   }
 

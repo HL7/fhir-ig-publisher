@@ -158,6 +158,7 @@ public class PublisherIGLoader extends PublisherBase {
 
     pf.templateManager = new TemplateManager(pf.pcm, pf.logger);
     pf.templateManager.setTrustTemplate(settings.getTrustTemplate());
+    pf.templateManager.setSourceFolder(settings.getCopiedFrom());
     pf.templateProvider = new IGPublisherLiquidTemplateServices();
     pf.extensionTracker = new ExtensionTracker();
     log("Package Cache: "+ pf.pcm.getFolder());
@@ -2281,16 +2282,14 @@ public class PublisherIGLoader extends PublisherBase {
    * runs before ig.ini is read), they're added to the folders the build can use, or the template can't be loaded
    */
   private void allowTemplateOverrideFolders() throws IOException {
-    List<String> allowed = ManagedFileAccess.getAllowedPaths();
-    if (allowed.isEmpty()) {
-      return; // no limit
+    if (!ManagedFileAccess.isLimitedToAllowedPaths()) {
+      return;
     }
     List<String> folders = pf.templateManager.getTemplateOverrideFolders(settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD);
     if (folders.isEmpty()) {
       return;
     }
-    allowed.addAll(folders);
-    ManagedFileAccess.setAllowedPaths(allowed);
+    ManagedFileAccess.addAllowedPaths(folders);
     log("File access also allowed to the template folders in ig.ini: "+String.join(", ", folders));
   }
 
