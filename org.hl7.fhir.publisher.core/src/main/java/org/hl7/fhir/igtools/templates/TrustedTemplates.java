@@ -32,7 +32,7 @@ public class TrustedTemplates {
     TEMPLATES.put("hl7.au.fhir.template", "hl7au/hl7.au.fhir.template"); // Brett
     TEMPLATES.put("hl7.au.sparked.template", "hl7au/hl7.au.sparked.template"); // Brett
     TEMPLATES.put("hl7.utg.template", "HL7/ig-template-utg"); // Marc Duteau
-    TEMPLATES.put("hl7.be.fhir.template", "hl7-be/hl7.be.fhir.template");
+// no claimants   TEMPLATES.put("hl7.be.fhir.template", "hl7-be/hl7.be.fhir.template");
     TEMPLATES.put("hl7.cda.template", "HL7/ig-template-cda"); // Lloyd
     TEMPLATES.put("hl7.davinci.template", "HL7/ig-template-davinci"); // Lloyd
     TEMPLATES.put("hl7.sdc.template", "HL7/ig-template-sdc"); // Lloyd
@@ -40,13 +40,13 @@ public class TrustedTemplates {
     TEMPLATES.put("who.fhir.template", "WorldHealthOrganization/smart-ig-template-who"); // Carl
     TEMPLATES.put("who.template.root", "WorldHealthOrganization/smart-ig-template-who"); // Carl
     TEMPLATES.put("hl7.extensions.template", "HL7/ig-template-extensions"); // Lloyd
-    TEMPLATES.put("ihe.fhir.template", "IHE/ihe-ig-template");
+// no claimants       TEMPLATES.put("ihe.fhir.template", "IHE/ihe-ig-template");
     TEMPLATES.put("cqf.fhir.template", "cqframework/cqf-ig-template"); // Bryn Rhodes
-    TEMPLATES.put("ans.fr.template", "ansforge/IG-template");
-    TEMPLATES.put("ans.cda.fr.template", null);
+// no claimants       TEMPLATES.put("ans.fr.template", "ansforge/IG-template");
+// no claimants       TEMPLATES.put("ans.cda.fr.template", null);
 //    TEMPLATES.put("hl7.v2plus.template", null);
     TEMPLATES.put("openehr.fhir.template", "FHIR/openehr.fhir.template");
-    TEMPLATES.put("ch.fhir.ig.template", null);
+// no claimants       TEMPLATES.put("ch.fhir.ig.template", null);
   }
 
   public static boolean isTrusted(String packageId) {
