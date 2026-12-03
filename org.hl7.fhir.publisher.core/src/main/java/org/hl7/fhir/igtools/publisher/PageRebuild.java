@@ -117,8 +117,6 @@ public class PageRebuild {
   private boolean complete;
   /** the languages that the pages are also written in, from their translations if they have one */
   private List<String> pageLanguages = Collections.emptyList();
-  /** the files and folders that the template's scripts read (see Template.getScriptInputs()) */
-  private List<String> scriptInputs = Collections.emptyList();
 
   /** The fields of the build that this keeps the state of */
   public void setPf(PublisherFields pf) {
@@ -135,15 +133,6 @@ public class PageRebuild {
    */
   public void setPageLanguages(List<String> pageLanguages) {
     this.pageLanguages = new ArrayList<>(pageLanguages);
-  }
-
-  /**
-   * The files and folders that the template's scripts read, as the template declares them (see
-   * Template.getScriptInputs()): a change to a file in one of them isn't a page-only change, because the scripts don't
-   * run again
-   */
-  public void setScriptInputs(List<String> scriptInputs) {
-    this.scriptInputs = new ArrayList<>(scriptInputs);
   }
 
   /** Why the build's state can't be reused for a page-only rebuild, if it can't */
@@ -387,9 +376,8 @@ public class PageRebuild {
         reason.add(p + " is not a page");
         return null;
       }
-      // for an edit to a translation, the page's own source too
-      if (readByScripts(path) || readByScripts(ManagedFileAccess.file(f.getPath()).getCanonicalPath())) {
-        reason.add(p + " is read by the template's scripts");
+      if (!isPageContent(f)) {
+        reason.add(p + " is not in a page folder");
         return null;
       }
       for (FetchedFile.Output o : f.getOutputs()) {
@@ -478,14 +466,13 @@ public class PageRebuild {
     return pf.altMap.get("page/" + f.getPath()) == f || pf.altMap.get("pre-page/" + f.getPath()) == f;
   }
 
-  /** Whether the file is one that the template's scripts read, or in a folder they read */
-  private boolean readByScripts(String path) throws IOException {
-    for (String in : scriptInputs) {
-      if (ManagedFileAccess.file(in).getCanonicalPath().equals(path)) {
-        return true;
-      }
-    }
-    return isInFolder(path, scriptInputs);
+  /**
+   * Whether the page is page content: from a path-pages folder, or from a folder that the template pre-processes with
+   * its page transform (input/pagecontent, input/intro-notes...). The template's scripts may read what is in its other
+   * pre-processed folders (e.g. menu.xml in input/includes), and a page rebuild doesn't run them again
+   */
+  private boolean isPageContent(FetchedFile f) {
+    return pf.altMap.get("pre-page/" + f.getPath()) != f || f.getXslt() != null;
   }
 
   private static boolean isInFolder(String path, Collection<String> folders) throws IOException {

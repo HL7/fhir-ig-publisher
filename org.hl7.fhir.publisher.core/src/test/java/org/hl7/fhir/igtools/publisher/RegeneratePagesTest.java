@@ -378,40 +378,33 @@ class RegeneratePagesTest {
     }
   }
 
-  /** a template whose onGenerate script reads the menu in the includes folder, and says so if inputs isn't null */
-  private Template template(String targets, String inputs) throws IOException {
-    write("template/config.json", "{\"script\": \"scripts/ant.xml\", \"targets\": {" + targets + "}"
-        + (inputs == null ? "" : ", \"script-inputs\": " + inputs) + "}");
+  /** a template whose onGenerate script reads the menu in the includes folder */
+  private Template template(String targets) throws IOException {
+    write("template/config.json", "{\"script\": \"scripts/ant.xml\", \"targets\": {" + targets + "}}");
     write("template/scripts/ant.xml", "<project name=\"t\"><target name=\"onGenerate\">"
         + "<copy file=\"${ig.root}/input/includes/menu.xml\" todir=\"x\"/></target><target name=\"onJekyll\"/></project>");
     return new Template(dir.toString(), true, null, null, false, false, false);
   }
 
   private Template template() throws IOException {
-    return template("\"onGenerate\": \"onGenerate\"", "[\"input/includes\"]");
+    return template("\"onGenerate\": \"onGenerate\"");
   }
 
   @Test
-  void notForATemplateThatDoesntSayWhatItsScriptsRead() throws Exception {
-    pf.template = template("\"onGenerate\": \"onGenerate\"", null);
-    assertEquals("the template doesn't declare what its scripts read (script-inputs in its config.json)", checked().getNotReusable());
-  }
-
-  @Test
-  void notForATemplateThatRunsAScriptBeforeJekyll() throws Exception {
-    pf.template = template("\"onJekyll\": \"onJekyll\"", "[]");
-    assertEquals("the template runs a script before Jekyll", checked().getNotReusable());
-  }
-
-  @Test
-  void aTemplateWithoutScriptsNeedNotSayWhatTheyRead() throws Exception {
-    write("template/config.json", "{}");
-    pf.template = new Template(dir.toString(), true, null, null, false, false, false);
+  void aTemplateWithScriptsCanBeReused() throws Exception {
+    pf.template = template();
     assertTrue(checked().mayBeReusable());
   }
 
   @Test
-  void theBuildTellsTheRebuildWhatTheTemplateReads() throws Exception {
+  void notForATemplateThatRunsAScriptBeforeJekyll() throws Exception {
+    pf.template = template("\"onJekyll\": \"onJekyll\"");
+    assertEquals("the template runs a script before Jekyll", checked().getNotReusable());
+  }
+
+  /** the template's scripts may read what is in the folders it pre-processes without its page transform */
+  @Test
+  void onlyPageContentIsRebuilt() throws Exception {
     pf.template = template();
     FetchedFile menu = new FetchedFile("input/includes/menu.xml", "includes/menu.xml");
     write("input/includes/menu.xml", "<ul/>");
@@ -436,7 +429,7 @@ class RegeneratePagesTest {
         write(edit, "<ul><li>2</li></ul>");
         List<String> reason = new ArrayList<>();
         assertEquals(null, state.pagesFor(SourceSnapshot.take(roots, before).changesSince(before), reason), edit);
-        assertTrue(reason.get(0).endsWith("menu.xml is read by the template's scripts"), reason.get(0));
+        assertTrue(reason.get(0).endsWith("menu.xml is not in a page folder"), reason.get(0));
       }
       SourceSnapshot before = SourceSnapshot.take(roots, null);
       write("input/translations/ru/pagecontent/index.md", "# Главная страница");

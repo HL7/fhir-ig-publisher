@@ -132,7 +132,7 @@ class PageRebuildAfterJekyllTest {
 
   @Test
   void nothingIsKeptOnceTheBuildKnowsAPageRebuildCantFollowIt() throws IOException {
-    state.notReusable("the template doesn't declare what its scripts read");
+    state.notReusable("the template runs a script before Jekyll");
     gen.afterJekyll(null);
     write("output/package.tgz", "tgz");
     gen.keepForPageRebuild(() -> state.afterPackage());
@@ -171,7 +171,7 @@ class PageRebuildAfterJekyllTest {
     gen.unloadContext(null);
     verify(pf.context, times(1)).unload();
     pf.context = mock(SimpleWorkerContext.class);
-    state.notReusable("the template doesn't declare what its scripts read");
+    state.notReusable("the template runs a script before Jekyll");
     gen.unloadContext(null);
     verify(pf.context, times(1)).unload();
   }

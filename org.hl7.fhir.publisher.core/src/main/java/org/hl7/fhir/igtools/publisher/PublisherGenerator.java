@@ -587,8 +587,6 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       String reason = pf.template.whyNoPageRebuild();
       if (reason != null) {
         pageRebuild.notReusable(reason);
-      } else {
-        pageRebuild.setScriptInputs(pf.template.getScriptInputs());
       }
     }
   }
