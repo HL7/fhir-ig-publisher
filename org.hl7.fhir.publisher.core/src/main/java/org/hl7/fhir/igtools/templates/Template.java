@@ -778,7 +778,7 @@ public class Template {
    * has one gets a complete build. (The onCheck script runs again in a page rebuild)
    */
   public String whyNoPageRebuild() {
-    if (script != null && targetOnJekyll != null) {
+    if (targetOnJekyll != null) {
       return "the template runs a script before Jekyll";
     }
     return null;

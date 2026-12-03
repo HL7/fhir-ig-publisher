@@ -467,9 +467,9 @@ public class PageRebuild {
   }
 
   /**
-   * Whether the page is page content: from a path-pages folder, or from a folder that the template pre-processes with
-   * its page transform (input/pagecontent, input/intro-notes...). The template's scripts may read what is in its other
-   * pre-processed folders (e.g. menu.xml in input/includes), and a page rebuild doesn't run them again
+   * Is the page outside the template's pre-processed folders, or in one that the template runs its page transform on
+   * (input/pagecontent, input/intro-notes...)? The template's scripts may read what is in its other pre-processed
+   * folders (e.g. menu.xml in input/includes), and a page rebuild doesn't run them again
    */
   private boolean isPageContent(FetchedFile f) {
     return pf.altMap.get("pre-page/" + f.getPath()) != f || f.getXslt() != null;

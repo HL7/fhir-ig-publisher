@@ -670,6 +670,20 @@ class PageRebuildTest {
     assertEquals(Collections.singletonList(page), state.pagesFor(changes(() -> write("input/pagecontent/index.md", "# Home, edited")), reason));
   }
 
+  /** a folder that is both a path-pages folder and a pre-processed one: the page is the pre-processed file */
+  @Test
+  void aPathPagesFolderThatIsAlsoPreProcessedIsPageContentOnlyWithThePageTransform() throws IOException {
+    FetchedFile other = prePage("pagecontent/other.md", "Other");
+    pf.altMap.put("page/" + other.getPath(), other);
+    FetchedFile menu = prePage("includes/menu.xml", "<ul/>");
+    pf.altMap.put("page/" + menu.getPath(), menu);
+    built();
+    List<String> reason = new ArrayList<>();
+    assertEquals(Collections.singletonList(other), state.pagesFor(changes(() -> write("input/pagecontent/other.md", "Other, edited")), reason), reason.toString());
+    assertNull(state.pagesFor(changes(() -> write("input/includes/menu.xml", "<ul><li/></ul>")), reason));
+    assertTrue(reason.get(0).endsWith("menu.xml is not in a page folder"), reason.get(0));
+  }
+
   @Test
   void notForATranslationOfAFileThatIsntPageContent() throws IOException {
     translated();
