@@ -129,7 +129,7 @@ public class TemplateReleaser {
   private File xml;
 
 
-  // 3 parameters: source of package, package dest folder, and release note
+  // 2 parameters: source of package, package dest folder
   public static void main(String[] args) throws Exception {
     try {
       new TemplateReleaser().release(args[0], args[1]);
@@ -281,11 +281,12 @@ public class TemplateReleaser {
     for (String s : all) {
       l = Integer.max(l, s.length());
     }
+    System.out.println("  "+Utilities.padRight("Template", ' ', l)+"  "+Utilities.padRight("Published", ' ', 10)+"  "+Utilities.padRight("Current", ' ', 10)+"  Base");
     for (String s: Utilities.sorted(all)) {
       String v = currentPublishedVersions.containsKey(s) ? currentPublishedVersions.get(s) : "--";
       String nv = currentVersions.containsKey(s) ? currentVersions.get(s) : "--";
       String base = findCurrentBase(source, target, s);
-      System.out.println("  "+Utilities.padRight(s, ' ', l)+"  "+Utilities.padRight(v, ' ', 10)+"  "+Utilities.padRight(nv, ' ', 10)+"    base = "+base);      
+      System.out.println("  "+Utilities.padRight(s, ' ', l)+"  "+Utilities.padRight(v, ' ', 10)+"  "+Utilities.padRight(nv, ' ', 10)+"  "+base);
     }
   }
 
@@ -413,7 +414,7 @@ public class TemplateReleaser {
   private List<VersionDecision> analyseVersions(String source, Map<String, String> newList, Map<String, String> oldList, String dest) throws Exception {
     List<VersionDecision> res = new ArrayList<TemplateReleaser.VersionDecision>();
     for (String s : oldList.keySet()) {
-      if (!s.equals("fhir.ca.template")) {
+      if (!Utilities.existsInList(s,"fhir.ca.template")) {
         if (!newList.containsKey(s)) {
           throw new Exception("Existing template "+s+" not found in release set ("+newList.keySet()+")");
         }

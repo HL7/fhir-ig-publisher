@@ -452,7 +452,7 @@ public class PublicationChecker {
         check(messages, !plOld.pid().equals(npm.id()), "Previously published package ID mismatch - has not changed: "+plOld.pid()+" vs "+npm.id()+mkError());
         check(messages, !plOld.canonical().equals(npm.canonical()), "Previously published package canonical has not changed: "+plOld.canonical()+" vs "+npm.canonical()+mkError());
         check(messages, plOld.getNowPublishedAs() == null, "Package "+npm.name()+" has already been been superceded by "+plOld.getNowPublishedAs()+" and can't be superceded again"+mkError());
-        check(messages, !pr.has("previouslyPublishedAs"), "Cannot have both previouslyPublishedAs and movedFrom"+mkError());
+        check(messages, !pr.has("movedFrom"), "Cannot have both previouslyPublishedAs and movedFrom"+mkError());
         summary.add(new StringPair("Replaces", plOld.title()+" ("+plOld.pid()+")"));
       } catch (IOException e) {
         check(messages, false, "!Previously published package not found at "+pr.asString("previouslyPublishedAs")+mkError());
@@ -462,7 +462,7 @@ public class PublicationChecker {
       summary.add(new StringPair("!Renames", pl.title()+" ("+pl.pid()+" / "+pl.canonical()+")"));
       try {
         PackageList plOld = readPackageList(determineDestination(npm));
-        check(messages, false, "A package-list.json already exists at "+pr.asString("movedFrom").replace("https:", "http:")+mkError());
+        check(messages, false, "This IG has already been moved from "+pr.asString("movedFrom").replace("https:", "http:")+": a package-list.json exists at "+determineDestination(npm)+". Remove movedFrom from publication-request.json (it is only for the first publication at the new location)"+mkError());
       } catch (IOException e) {
       }
     }
