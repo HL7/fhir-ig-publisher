@@ -1723,12 +1723,35 @@ public class PublisherIGLoader extends PublisherBase {
   }
 
 
+  /**
+   * phrases that have been changed in the validator messages. Suppressed messages that
+   * use the old phrasing are updated (and the file saved) when it's loaded, so that
+   * they continue to match. Pairs are old, new
+   */
+  private static final String[][] SUPPRESSED_MESSAGE_CORRECTIONS = {
+    { "was not found in the value set", "is not in the value set" },
+    { "(the validator", "(note that the validator" },
+  };
+
+  private String correctSuppressedMessages(String s) {
+    for (String[] c : SUPPRESSED_MESSAGE_CORRECTIONS) {
+      s = s.replace(c[0], c[1]);
+    }
+    return s;
+  }
+
   private void loadSuppressedMessages(String messageFile, String path) throws Exception {
     File f = ManagedFileAccess.file(messageFile);
     if (!f.exists()) {
       this.pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.NOTFOUND, path, "Supressed messages file not found", ValidationMessage.IssueSeverity.ERROR));
     } else {
       String s = FileUtilities.fileToString(messageFile);
+      String fixed = correctSuppressedMessages(s);
+      if (!fixed.equals(s)) {
+        FileUtilities.stringToFile(fixed, messageFile);
+        log("Updated suppressed messages in "+messageFile+" to match changed validator message wording");
+        s = fixed;
+      }
       if (s.toLowerCase().startsWith("== suppressed messages ==")) {
         String[] lines = s.split("\\r?\\n");
         String reason = null;
