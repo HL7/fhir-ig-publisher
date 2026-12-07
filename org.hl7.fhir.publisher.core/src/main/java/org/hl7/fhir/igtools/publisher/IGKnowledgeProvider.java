@@ -747,6 +747,7 @@ public class IGKnowledgeProvider implements ProfileKnowledgeProvider, ParserBase
       StructureDefinition sdt = context.fetchTypeDefinition(head(ed.getBase().getPath()));
       if (sdt != null) {
         sd = sdt;
+        path = ed.getBase().getPath();
       }
     }
     while (sd.getDerivation() == TypeDerivationRule.CONSTRAINT) {
