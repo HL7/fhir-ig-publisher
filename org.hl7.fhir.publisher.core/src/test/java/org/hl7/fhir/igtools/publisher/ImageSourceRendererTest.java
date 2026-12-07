@@ -38,6 +38,13 @@ class ImageSourceRendererTest {
   }
 
   @Test
+  void prefixesTheIdsInAriaReferences() {
+    String svg = "<svg aria-labelledby=\"title cap page-heading\" aria-describedby=\"\"><title id=\"title\"/><text id=\"cap\"/></svg>";
+    assertEquals("<svg aria-labelledby=\"d-title d-cap page-heading\" aria-describedby=\"\"><title id=\"d-title\"/><text id=\"d-cap\"/></svg>",
+        ImageSourceRenderer.uniqueIds(svg, "d"));
+  }
+
+  @Test
   void twoDiagramsShareNoIds() throws IOException {
     File dir = temp.toFile();
     FileUtilities.stringToFile("@startuml one\nclass A\nclass B\nA --> B\n@enduml\n", new File(dir, "one.puml"));

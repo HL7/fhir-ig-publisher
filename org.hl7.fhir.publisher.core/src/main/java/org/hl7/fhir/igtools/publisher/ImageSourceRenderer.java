@@ -217,11 +217,13 @@ public class ImageSourceRenderer {
   private static final Pattern ID = Pattern.compile(" id=\"([^\"]+)\"");
   private static final Pattern ID_REF = Pattern.compile("(url\\(#|href=\"#)([^)\"]+)");
   private static final Pattern ENTITY_REF = Pattern.compile("( data-entity-(?:1|2|uid)=\")([^\"]+)\"");
+  private static final Pattern ARIA_REF = Pattern.compile("( aria-(?:activedescendant|controls|describedby|details|errormessage|flowto|labelledby|owns)=\")([^\"]*)\"");
 
   /**
    * PlantUML numbers the ids in each diagram afresh (ent0002, lnk6, part1-head, msg1, A-to-B...), so a page that
-   * includes two diagrams has the same ids twice. Prefix them, and what refers to them (url(#id), href="#id", and the
-   * data-entity-* attributes, which name entities), with the image's name, which is unique in the IG
+   * includes two diagrams has the same ids twice. Prefix them, and what refers to them (url(#id), href="#id", the
+   * data-entity-* attributes, which name entities, and the aria attributes that list ids - PlantUML doesn't write
+   * those yet), with the image's name, which is unique in the IG
    */
   static String uniqueIds(String svg, String imageName) {
     Set<String> ids = new HashSet<>();
@@ -235,7 +237,9 @@ public class ImageSourceRenderer {
     String prefix = imageName.replaceAll("[^A-Za-z0-9_-]", "_")+"-";
     svg = ID.matcher(svg).replaceAll(r -> Matcher.quoteReplacement(" id=\""+prefix+r.group(1)+"\""));
     svg = ID_REF.matcher(svg).replaceAll(r -> Matcher.quoteReplacement(ids.contains(r.group(2)) ? r.group(1)+prefix+r.group(2) : r.group()));
-    return ENTITY_REF.matcher(svg).replaceAll(r -> Matcher.quoteReplacement(r.group(1)+prefix+r.group(2)+"\""));
+    svg = ENTITY_REF.matcher(svg).replaceAll(r -> Matcher.quoteReplacement(r.group(1)+prefix+r.group(2)+"\""));
+    return ARIA_REF.matcher(svg).replaceAll(r -> Matcher.quoteReplacement(r.group(1)
+        +Pattern.compile("\\S+").matcher(r.group(2)).replaceAll(t -> ids.contains(t.group()) ? prefix+t.group() : t.group())+"\""));
   }
 
   /**
