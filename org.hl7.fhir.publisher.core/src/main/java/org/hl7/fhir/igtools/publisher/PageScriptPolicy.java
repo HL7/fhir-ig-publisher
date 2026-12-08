@@ -147,7 +147,20 @@ public class PageScriptPolicy {
   private final Map<String, Set<String>> functionsInFiles = new HashMap<>();
 
   public PageScriptPolicy(String outputRoot) {
-    this.outputRoot = new File(outputRoot).getAbsolutePath();
+    this.outputRoot = canonicalPath(new File(outputRoot));
+  }
+
+  /**
+   * The output folder, as a canonical path: checkScriptFile compares a script's canonical path with it, and if the
+   * folder's path goes through a link (as the temporary folders on macOS do: /var is /private/var), the absolute path
+   * isn't the start of any canonical one, and every script would be outside the output
+   */
+  private static String canonicalPath(File f) {
+    try {
+      return f.getCanonicalPath();
+    } catch (IOException e) {
+      return f.getAbsolutePath();
+    }
   }
 
   /**
