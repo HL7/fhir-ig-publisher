@@ -33,6 +33,7 @@ import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -557,7 +558,7 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
     }
 
     genQAText(title, files, path, filteredMessages, linkErrors);
-    genQATextForCompare(title, files, path, filteredMessages, linkErrors);
+    genQATextForCompare(title, files, path, allErrors);
     genQAESLintCompactText(title, files, path, filteredMessages, linkErrors);
     genTXServerQA(title, path);
     genExperimentalQA(title, path);
@@ -849,12 +850,51 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
     FileUtilities.stringToFile(b.toString(), FileUtilities.changeFileExt(path, ".txt"));
   }
 
-  public void genQATextForCompare(String title, List<FetchedFile> files, String path, SuppressedMessageInformation filteredMessages, List<ValidationMessage> linkErrors)
+  /**
+   * qa.compare.txt is what the QA delta compares across builds. It ignores the IG's suppressed messages: when the
+   * wording of a suppressed message changes, the suppression stops matching, and the compare would show a message
+   * appearing (or disappearing) when only a few words changed. With every message in it, that shows as a changed line.
+   * (Duplicates and signposts are still left out, as in the other QA outputs.)
+   */
+  public void genQATextForCompare(String title, List<FetchedFile> files, String path, List<ValidationMessage> allErrors)
       throws IOException {
-    StringBuilder b = new StringBuilder();
-    b.append(genHeaderTxtForCompare(title, err, warn, info, brokenLinks));
-    b.append(genSummaryRowTxtInternal(linkErrors));
+    SuppressedMessageInformation noSuppression = new SuppressedMessageInformation();
+    List<ValidationMessage> linkErrors = filterMessages(null, allErrors, true, noSuppression);
     files = sorted(files);
+    Map<FetchedFile, List<ValidationMessage>> fileMessages = new HashMap<>();
+    int cErr = 0;
+    int cWarn = 0;
+    int cInfo = 0;
+    int cBrokenLinks = 0;
+    for (FetchedFile f : files) {
+      // not filterMessages(f, ...): that caches the suppressed list on the file
+      List<ValidationMessage> list = filterMessages(null, f.getErrors(), false, noSuppression);
+      fileMessages.put(f, list);
+      for (ValidationMessage vm : list) {
+        if (vm.getLevel() == IssueSeverity.FATAL || vm.getLevel() == IssueSeverity.ERROR) {
+          cErr++;
+        } else if (vm.getLevel() == IssueSeverity.WARNING) {
+          cWarn++;
+        } else if (!vm.isSignpost()) {
+          cInfo++;
+        }
+      }
+    }
+    for (ValidationMessage vm : linkErrors) {
+      if (isBrokenLink(vm)) {
+        cBrokenLinks++;
+      } else if (vm.getLevel() == null || vm.getLevel() == IssueSeverity.FATAL || vm.getLevel() == IssueSeverity.ERROR) {
+        cErr++;
+      } else if (vm.getLevel() == IssueSeverity.WARNING) {
+        cWarn++;
+      } else if (!vm.isSignpost()) {
+        cInfo++;
+      }
+    }
+
+    StringBuilder b = new StringBuilder();
+    b.append(genHeaderTxtForCompare(title, cErr, cWarn, cInfo, cBrokenLinks));
+    b.append(genSummaryRowTxtInternal(linkErrors));
     for (FetchedFile f : files) {
       if (!f.getResources().isEmpty()) {
         b.append(genSummaryRowTxt(f));
@@ -868,7 +908,7 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
     for (FetchedFile f : files) {
       if (!f.getResources().isEmpty()) {
         b.append(genStartTxt(f));
-        for (ValidationMessage vm : filterMessages(f, f.getErrors(), false, filteredMessages))
+        for (ValidationMessage vm : fileMessages.get(f))
           b.append(vm.getDisplay() + "\r\n");
         b.append(genEndTxt());
       }

@@ -688,8 +688,9 @@ public class PublisherBase implements ILoggingService {
       throw new FHIRException("The IG has a jekyll configuration file ("+file.getPath()+"). That is not allowed on the ci-build: the IG Publisher "
           + "provides jekyll's configuration itself, because jekyll's configuration can run code. Remove it from the IG");
     } else {
-      pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.BUSINESSRULE, file.getPath(),
-          "The IG has a jekyll configuration file. It is not used (the IG Publisher provides jekyll's configuration itself, because jekyll's "
+      // the location of a Publisher message is a FHIRPath, so the file is named in the message
+      pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.BUSINESSRULE, "ImplementationGuide",
+          "The IG has a jekyll configuration file ("+relativeToRoot(file.getPath())+"). It is not used (the IG Publisher provides jekyll's configuration itself, because jekyll's "
           + "configuration can run code), and it is not acceptable on the ci-build, which will refuse to build the IG. Remove it from the IG",
           ValidationMessage.IssueSeverity.WARNING).setMessageId("IG_JEKYLL_CONFIG"));
     }
@@ -700,10 +701,16 @@ public class PublisherBase implements ILoggingService {
   protected void noteTemplateJekyllConfig(String path) {
     if (!pf.templateJekyllConfigNoted) {
       pf.templateJekyllConfigNoted = true;
-      pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.INFORMATIONAL, path,
-          "The template provides a jekyll configuration file (_config.yml), which is ignored: the IG Publisher provides jekyll's configuration itself",
+      pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.INFORMATIONAL, "ImplementationGuide",
+          "The template provides a jekyll configuration file ("+relativeToRoot(path)+"), which is ignored: the IG Publisher provides jekyll's configuration itself",
           ValidationMessage.IssueSeverity.INFORMATION).setMessageId("TEMPLATE_JEKYLL_CONFIG"));
     }
+  }
+
+  /** the path relative to the IG's root folder, for a message (or the path, if it isn't in it) */
+  private String relativeToRoot(String path) {
+    String root = pf.rootDir.endsWith(File.separator) ? pf.rootDir : pf.rootDir + File.separator;
+    return path.startsWith(root) ? path.substring(root.length()) : path;
   }
 
   private static boolean isInFolder(String path, String folder) {
