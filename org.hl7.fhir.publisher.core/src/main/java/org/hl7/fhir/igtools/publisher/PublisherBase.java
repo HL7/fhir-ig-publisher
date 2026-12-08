@@ -981,6 +981,17 @@ public class PublisherBase implements ILoggingService {
     return ir.getReference().getReference().equals(mr.fhirType()+"/"+mr.getId());
   }
 
+  /**
+   * Whether active content that isn't allowed stops the build, and pages carry the content security policy: the
+   * ci-build, and builds for publication (unless -publish-allow-active-content). Not other builds: the policy stops
+   * scripts on pages opened from disk
+   */
+  protected boolean activeContentStops() {
+    boolean ci = settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD || settings.getMode() == PublisherUtils.IGBuildMode.WEBSERVER;
+    boolean publishing = (settings.isPublishing() || settings.isPublicationProcess()) && !settings.isPublishAllowActiveContent();
+    return ci || publishing;
+  }
+
   protected String preProcessMarkdown(String description) throws Exception {
     if (pf.bdr == null) {
       return "description";

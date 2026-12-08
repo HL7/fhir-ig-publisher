@@ -3021,7 +3021,7 @@ public class StructureDefinitionRenderer extends CanonicalRenderer {
         // back to the top of the page
         b.append("<span id=\"rr_"+key+"\">... "+
             "<button type=\"button\" style=\"cursor: pointer; border: 1px grey solid; background-color: #fcdcb3; padding: 0 3px; margin: 0; color: black; font: inherit\" "+
-            "onClick=\"var s = document.getElementById('rr_"+key+"'); s.innerHTML = document.getElementById('rr2_"+key+"').innerHTML; var a = s.querySelector('a'); if (a) a.focus();\">"+
+            "data-fhir-action=\"show-more\" data-fhir-target=\"rr_"+key+"\" data-fhir-source=\"rr2_"+key+"\">"+
             "Show "+(base.size()-MAX_DEF_SHOW+1)+" more</button></span><span id=\"rr2_"+key+"\" style=\"display: none\">");
       }
       if (c == base.size() && c != 1) {

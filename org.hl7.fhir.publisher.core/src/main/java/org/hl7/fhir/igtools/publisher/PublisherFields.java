@@ -310,6 +310,7 @@ public class PublisherFields {
     boolean autoLoad = false;
     boolean showReferenceMessages = false;
     boolean noExperimentalContent = false;
+    boolean fhirPathTypesCaseInsensitive = false; // IG parameter fhirpath-types-case-insensitive
     boolean displayWarnings = false;
     List<RelatedIG> relatedIGs = new ArrayList<RelatedIG>();
     long last = System.currentTimeMillis();
@@ -397,6 +398,8 @@ public class PublisherFields {
     @Getter @Setter private boolean languagePack;
     @Getter @Setter private boolean wcagConformant;
     @Getter @Setter private boolean signatureAsR6;
+    // signatures-agent-who: who a signature says signed it (see PublisherSigner.setWho)
+    @Getter @Setter private String signatureAgentWho;
 
     public String packageId() {
         var ig = publishedIg == null ? sourceIg : publishedIg;

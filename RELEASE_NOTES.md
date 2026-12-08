@@ -1,0 +1,1 @@
+* Terminology: an IG listed in the IG registry's igs-with-special-codesystems.json sends tx.fhir.org the token in the environment variable FHIR_TX_TOKEN_TX_FHIR_ORG, so that it may send code systems the server supports itself (LOINC, SNOMED CT, the code systems of fhir.tx.support...), which tx.fhir.org otherwise refuses

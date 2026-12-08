@@ -46,7 +46,7 @@ public class TrustedTemplates {
 // no claimants       TEMPLATES.put("ans.cda.fr.template", null);
 //    TEMPLATES.put("hl7.v2plus.template", null);
     TEMPLATES.put("openehr.fhir.template", "FHIR/openehr.fhir.template");
-// no claimants       TEMPLATES.put("ch.fhir.ig.template", null);
+    TEMPLATES.put("ch.fhir.ig.template", "hl7ch/ig-template"); // Oliver Egger
   }
 
   public static boolean isTrusted(String packageId) {

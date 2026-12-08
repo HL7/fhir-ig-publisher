@@ -763,6 +763,18 @@ public class PublisherIGLoader extends PublisherBase {
         case "allow-extensible-warnings":
           allowExtensibleWarnings = p.getValue().equals("true");
           break;
+        case "fhirpath-types-case-insensitive":
+          // FHIRPath type names in is, as and ofType match FHIR types whatever their case (String is FHIR.string).
+          // For IGs whose invariants were written for engines that did that: other FHIRPath engines don't
+          pf.fhirPathTypesCaseInsensitive = "true".equals(p.getValue());
+          if (pf.fhirPathTypesCaseInsensitive) {
+            pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.BUSINESSRULE,
+                "ImplementationGuide.definition.parameter[fhirpath-types-case-insensitive]",
+                "FHIRPath type names in is, as and ofType are case insensitive in this IG (fhirpath-types-case-insensitive). This is strongly discouraged: "
+                + "other FHIRPath engines don't do this, so the invariants should use the right type names (FHIR.string, not String)",
+                ValidationMessage.IssueSeverity.WARNING));
+          }
+          break;
         case "version-comparison":
           if (pf.comparisonVersions == null) {
             pf.comparisonVersions = new ArrayList<>();
@@ -999,6 +1011,11 @@ public class PublisherIGLoader extends PublisherBase {
             throw new Error("Cannot set signatures-using-r6-method to false with version "+pf.version);
           }
           break;
+        case "signatures-agent-who":
+          // true: the signer's who is derived from the certificate; false: left as the IG has it;
+          // anything else: the agent's who (a reference if it looks like one, otherwise a display)
+          pf.setSignatureAgentWho(p.getValue());
+          break;
         default:
           if (pc.startsWith("wantGen-")) {
             String code = pc.substring(8);
@@ -1181,6 +1198,11 @@ public class PublisherIGLoader extends PublisherBase {
         pf.txLog = null;
       } else {
         log("Connect to Terminology Server at "+ settings.getTxServer()+(settings.getEcosystem() == null ? " (no ecosystem)" : " (ecosystem: "+settings.getEcosystem()+")"));
+        // an IG that may send code systems the server supports itself (igs-with-special-codesystems.json) sends it a token
+        String specialCodeSystems = SpecialCodeSystemsAccess.apply(pf.sourceIg != null || pf.publishedIg != null ? pf.packageId() : pf.npmName, settings.getTxServer());
+        if (specialCodeSystems != null) {
+          log(specialCodeSystems);
+        }
         pf.context.connectToTSServer(txClientFactory(), settings.getTxServer(), "fhir/publisher", pf.txLog, settings.getEcosystem());
       }
     } else {
@@ -1274,6 +1296,7 @@ public class PublisherIGLoader extends PublisherBase {
       }
     }
 
+    TrustedScripts.setJekyllSource(pf.tempDir);
     pf.inspector = new HTMLInspector(pf.context, pf.outputDir, pf.specMaps, pf.linkSpecMaps, this, pf.igpkp.getCanonical(), pf.packageId(), pf.sourceIg.getVersion(),
             pf.trackedFragments, pf.fileList, pf.module,
             settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD || settings.getMode() == PublisherUtils.IGBuildMode.WEBSERVER, settings.isTrackFragments() ? pf.fragmentUses : null,
@@ -1287,6 +1310,9 @@ public class PublisherIGLoader extends PublisherBase {
     pf.inspector.getManual().add("qa-tx.html");
     pf.inspector.getManual().add("qa-ipreview.html");
     pf.inspector.setExemptHtmlPatterns(pf.getExemptHtmlPatterns());
+    // a build for publication is as strict about active content as the ci-build, unless the publisher's own policy
+    // says otherwise (-publish-allow-active-content)
+    pf.inspector.setPublishing((settings.isPublishing() || settings.isPublicationProcess()) && !settings.isPublishAllowActiveContent());
     pf.inspector.setPageHeadingLevel(pf.pageHeadingLevel);
     pf.inspector.setAccessibilityChecks(pf.accessibilityChecks);
     // the in-page accessibility check panel is for authors looking at their own local build: never on the
@@ -1394,6 +1420,7 @@ public class PublisherIGLoader extends PublisherBase {
     pf.validator.setShowMessagesFromReferences(pf.showReferenceMessages);
     pf.validator.getExtensionDomains().addAll(extensionDomains);
     pf.validator.setNoExperimentalContent(pf.noExperimentalContent);
+    pf.validator.setFhirPathTypesCaseInsensitive(pf.fhirPathTypesCaseInsensitive);
     pf.validator.getExtensionDomains().add(ExtensionDefinitions.EXT_PRIVATE_BASE);
     pf.validationFetcher = new ValidationServices(pf.context, pf.igpkp, pf.sourceIg, pf.fileList, pf.npmList, pf.bundleReferencesResolve, pf.specMaps, pf.linkSpecMaps, pf.module, allLangs());
     pf.validator.setFetcher(pf.validationFetcher);
