@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import org.hl7.fhir.exceptions.FHIRException;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -624,6 +625,22 @@ public class PublicationProcess {
     }
   }
 
+  private void checkNoServerSideFiles(String folder) throws IOException {
+    List<String> found = new ArrayList<>();
+    for (String s : FileUtilities.listAllFiles(folder, null)) {
+      for (String part : s.split("[/\\\\]")) {
+        if (org.hl7.fhir.igtools.publisher.OutputFileSecurity.isServerSideFile(part)) {
+          found.add(s);
+          break;
+        }
+      }
+    }
+    if (!found.isEmpty()) {
+      throw new FHIRException("The IG's output contains files that a web server would run, or read as its configuration, which an IG may never have, so it can't be published: "
+        +String.join(", ", found.subList(0, Math.min(10, found.size())))+(found.size() > 10 ? " (and more)" : ""));
+    }
+  }
+
   private boolean check(List<ValidationMessage> res, boolean b, String message) {
     if (!b)  {
       ValidationMessage msg = new ValidationMessage(Source.Publisher, IssueType.EXCEPTION, "parameters", message, IssueSeverity.ERROR);
@@ -666,6 +683,9 @@ public class PublicationProcess {
       if (tx != null) {
         baseParams = Utilities.concatStringArray(baseParams, new String[] {"-tx", tx});
       }
+      if (hasNamedParam(args, "-publish-allow-active-content")) {
+        baseParams = Utilities.concatStringArray(baseParams, new String[] {"-publish-allow-active-content"});
+      }
       String trustTemplate = getNamedParam(args, "-trust-template");
       if (trustTemplate != null) {
         baseParams = Utilities.concatStringArray(baseParams, new String[] {"-trust-template", trustTemplate});
@@ -676,6 +696,14 @@ public class PublicationProcess {
         tempM = cloneToTemp(tempDir, temp, npm.name()+"#"+npm.version()+"-milestone");
         System.out.println("Build IG at "+fSource.getAbsolutePath()+": final copy suitable for publication (in "+tempM.getAbsolutePath()+") (milestone build)");        
         runBuild(qa, tempM.getAbsolutePath(), fSource, Utilities.concatStringArray(baseParams, new String[] {"-ig", tempM.getAbsolutePath(), "-milestone"}));
+      }
+
+      // an IG may never put a file in its output that a web server would run (.php, .asp...) or read as its configuration
+      // (web.config, .htaccess...). The build refuses them, but this is what goes onto the web site: check again, before
+      // this process writes its own (the redirects)
+      checkNoServerSideFiles(Utilities.path(temp.getAbsolutePath(), "output"));
+      if (tempM != null) {
+        checkNoServerSideFiles(Utilities.path(tempM.getAbsolutePath(), "output"));
       }
 
       // 2. make a copy of what we built
@@ -734,6 +762,9 @@ public class PublicationProcess {
             String path = v.determineLocalPath(url, fRoot.getAbsolutePath());
             if (path != null) {
               String relPath = FileUtilities.getRelativePath(fRoot.getAbsolutePath(), path);
+              if (skipMissingCurrentOnlyVersion(pl, v, src, relPath)) {
+                continue;
+              }
               ignoreList.add(path);
               src.needFolder(relPath, false);
               if (!v.cibuild() && (!v.current() || prSrc.has("movedFrom"))) {
@@ -1142,6 +1173,19 @@ public class PublicationProcess {
     return sdf.format(date);
   }
 
+  /**
+   * A current-only IG only keeps the package (package.tgz) in the folders of its past versions - the html 
+   * is only published for the current version, so there's no publish box to update in them. If one of those
+   * folders isn't in the web source, that's not a reason to stop the publication: note it, and leave it alone
+   */
+  private boolean skipMissingCurrentOnlyVersion(PackageList pl, PackageListEntry v, WebSourceProvider src, String relPath) throws IOException {
+    if (pl.isCurrentOnly() && !src.hasSourceFolder(relPath)) {
+      System.out.println("Note: there's no folder for v"+v.version()+" ("+relPath+") in the web source. This is a current-only IG, so there's nothing to update there; skipping it");
+      return true;
+    }
+    return false;
+  }
+
   private void updatePublishBox(PackageList pl, PackageListEntry plVer, String destVer, String publishedVer, String pathVer, String destination, String rootFolder, boolean current, ServerType serverType, File sft, List<String> ignoreList, String url, boolean jsonXmlClones) throws FileNotFoundException, IOException {
     IGReleaseVersionUpdater igvu = new IGReleaseVersionUpdater(destVer, url, rootFolder, ignoreList, null, plVer.json(), destination);
     String fragment = PublishBoxStatementGenerator.genFragment(pl, plVer, pl.current(), pl.canonical(), current, false);
@@ -1349,6 +1393,15 @@ public class PublicationProcess {
     }
   }
 
+  private static boolean hasNamedParam(String[] args, String param) {
+    for (String a : args) {
+      if (a.equals(param)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private static String getNamedParam(String[] args, String param) {
     boolean found = false;
     for (String a : args) {
@@ -1415,6 +1468,9 @@ public class PublicationProcess {
         String path = v.determineLocalPath(url, fRoot.getAbsolutePath());
         if (path != null) {
           String relPath = FileUtilities.getRelativePath(fRoot.getAbsolutePath(), path);
+          if (skipMissingCurrentOnlyVersion(pl, v, src, relPath)) {
+            continue;
+          }
           ignoreList.add(path);
           src.needFolder(relPath, false);
         }

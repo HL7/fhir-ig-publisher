@@ -298,10 +298,13 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
     settings.getNoValidate().addAll(cliNoValidate);
     HierarchicalTableGenerator.ACTIVE_TABLES = false;
     HierarchicalTableGenerator.uuid = UUIDUtilities.makeUuidLC();
+    TrustedScripts.reset();
     ResourceComparer.resetCounter(); // comparison page ids
   }
 
   private void build(String rootDir) throws Exception {
+    // every build, the first included (resetForRebuild is only for the ones after it in watch mode)
+    HierarchicalTableGenerator.NO_INLINE_SCRIPTS = true; // IG pages can't have inline scripts: see fhir-publisher-scripts.js
     pf = new PublisherFields();
     loader.setPf(pf);
     processor.setPf(pf);
@@ -613,6 +616,13 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
       log("Built. "+ pf.tt.report());
       log("Generating QA");
       log("Validation output in "+val.generate(pf.sourceIg.getName(), pf.errors, pf.fileList, Utilities.path(settings.getDestDir() != null ? settings.getDestDir() : pf.outputDir, "qa.html"), pf.suppressedMessages, pinSummary()));
+      if (activeContentStops()) {
+        // the publisher's own pages, written after the pages were checked: they get the content security policy too
+        insertPolicyInQaPages(pf.outputDir);
+        if (settings.getDestDir() != null) {
+          insertPolicyInQaPages(settings.getDestDir());
+        }
+      }
       recordOutcome(null, val);
       if (pf.rapido != null) {
         pf.rapido.save();
@@ -1384,6 +1394,21 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
     return b.toString();
   }
 
+  private void insertPolicyInQaPages(String folder) throws IOException {
+    File[] files = ManagedFileAccess.file(folder).listFiles();
+    if (files == null) {
+      return;
+    }
+    for (File f : files) {
+      if (f.isFile() && f.getName().startsWith("qa") && f.getName().endsWith(".html")) {
+        String src = FileUtilities.fileToString(f);
+        if (!src.contains("http-equiv=\"Content-Security-Policy\"")) {
+          FileUtilities.stringToFile(PageScriptPolicy.insertPolicy(src), f);
+        }
+      }
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     main(args, null);
   }
@@ -1764,6 +1789,9 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
       if (CliParams.hasNamedParam(args, CommittedScriptPermission.PARAMETER)) {
         self.settings.setAllowCommittedScripts(true);
       }
+      if (CliParams.hasNamedParam(args, "-publish-allow-active-content")) {
+        self.settings.setPublishAllowActiveContent(true);
+      }
       if (CliParams.hasNamedParam(args, "-publish-process")) {
         self.settings.setPublicationProcess(true);
       }
@@ -1869,6 +1897,7 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
       FhirSettings.setExplicitFilePath(CliParams.getNamedParam(args, FHIR_SETTINGS_PARAM));
     }
     ManagedWebAccess.loadFromFHIRSettings();
+    ManagedWebAccess.setUserAgent("fhir/publisher/" + IGVersionUtil.getVersion());
     if (CliParams.hasNamedParam(args, SSRF_PROTECTION_ENABLED_PARAM)) {
       String ssrfProtectionEnabled = CliParams.getNamedParam(args, SSRF_PROTECTION_ENABLED_PARAM);
       if ("false".equalsIgnoreCase(ssrfProtectionEnabled)) {

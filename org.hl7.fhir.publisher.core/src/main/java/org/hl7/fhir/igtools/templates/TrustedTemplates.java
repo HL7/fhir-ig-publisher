@@ -32,7 +32,7 @@ public class TrustedTemplates {
     TEMPLATES.put("hl7.au.fhir.template", "hl7au/hl7.au.fhir.template"); // Brett
     TEMPLATES.put("hl7.au.sparked.template", "hl7au/hl7.au.sparked.template"); // Brett
     TEMPLATES.put("hl7.utg.template", "HL7/ig-template-utg"); // Marc Duteau
-// no claimants   TEMPLATES.put("hl7.be.fhir.template", "hl7-be/hl7.be.fhir.template");
+    TEMPLATES.put("hl7.be.fhir.template", "hl7-be/hl7.be.fhir.template"); // Jose
     TEMPLATES.put("hl7.cda.template", "HL7/ig-template-cda"); // Lloyd
     TEMPLATES.put("hl7.davinci.template", "HL7/ig-template-davinci"); // Lloyd
     TEMPLATES.put("hl7.sdc.template", "HL7/ig-template-sdc"); // Lloyd
@@ -46,7 +46,7 @@ public class TrustedTemplates {
 // no claimants       TEMPLATES.put("ans.cda.fr.template", null);
 //    TEMPLATES.put("hl7.v2plus.template", null);
     TEMPLATES.put("openehr.fhir.template", "FHIR/openehr.fhir.template");
-// no claimants       TEMPLATES.put("ch.fhir.ig.template", null);
+    TEMPLATES.put("ch.fhir.ig.template", "hl7ch/ig-template"); // Oliver Egger
   }
 
   public static boolean isTrusted(String packageId) {

@@ -1030,7 +1030,9 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
     Set<String> msgs = new HashSet<>();
     for (ValidationMessage message : messages) {
       boolean passesFilter = true;
-      if ((canSuppressErrors || !message.getLevel().isError()) && (!"HTML_PARSING_FAILED".equals(message.getMessageId()))) {
+      // a fatal message can't be suppressed: it's what stops the build (e.g. script in a page), and the suppressed
+      // messages come from the IG
+      if ((canSuppressErrors || !message.getLevel().isError()) && message.getLevel() != ValidationMessage.IssueSeverity.FATAL && (!"HTML_PARSING_FAILED".equals(message.getMessageId()))) {
         if (suppressedMessages.contains(message.getDisplay(), message) || suppressedMessages.contains(message.getMessage(), message) ||
               suppressedMessages.contains(message.getHtml(), message) || suppressedMessages.contains(message.getMessageId(), message) || 
               suppressedMessages.contains(message.getInvId(), message)) {
@@ -1084,36 +1086,8 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
       "    .code-hidden { display: none; }\r\n"+
       "    span.toggle  { font-size: 10px }\r\n"+
       "  </style>\r\n"+
-      "  <script>\r\n"+
-      "    function flip(id) {\r\n"+
-      "      var span = document.getElementById('s'+id);\r\n"+
-      "      var div = document.getElementById(id);\r\n"+
-      "      if (document.getElementById('s'+id).innerHTML == 'Show Reasoning') {\r\n"+
-      "        div.style.display = 'block';\r\n"+
-      "        span.innerHTML = 'Hide Reasoning';\r\n"+
-      "      } else {\r\n"+
-      "        div.style.display = 'none';\r\n"+
-      "        span.innerHTML = 'Show Reasoning';\r\n"+
-      "      }\r\n"+
-      "    }\r\n"+
-      "    function toggle(id) {\r\n"+
-      "      var span = document.getElementById('s'+id);\r\n"+
-      "      var div = document.getElementById(id);\r\n"+
-      "      if (document.getElementById('s'+id).innerHTML == 'Show Validation Information') {\r\n"+
-      "        div.style.display = 'block';\r\n"+
-      "        span.innerHTML = 'Hide Validation Information';\r\n"+
-      "      } else {\r\n"+
-      "        div.style.display = 'none';\r\n"+
-      "        span.innerHTML = 'Show Validation Information';\r\n"+
-      "      }\r\n"+
-      "    }\r\n"+
-      "    function toggleCodes() {\r\n"+
-      "      const codes = document.getElementsByClassName('code-value');\r\n"+
-      "      for (let code of codes) {\r\n"+
-      "        code.classList.toggle('code-hidden');\r\n"+
-      "      }\r\n"+
-      "    }\r\n"+
-      "  </script>\r\n"+
+      // no inline script or event handlers: fhir-publisher-scripts.js does what the buttons do (data-fhir-action)
+      "  <script src=\"fhir-publisher-scripts.js\"> </script>\r\n"+
       "</head>\r\n"+
       "<body style=\"margin: 20px; background-color: #ffffff\">\r\n"+
       " <h1>Validation Results for $title$</h1>\r\n"+
@@ -1144,7 +1118,7 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
       "$noNarrative$"+
       "$noValidation$"+
       "$fragments$"+
-      " <tr><td>Summary:</td><td> errors = $err$, warn = $warn$, info = $info$, broken links = $brokenLinks$, pinned = $pinned$.  <button onclick=\"toggleCodes()\">Show Message Ids</button></td></tr>\r\n"+
+      " <tr><td>Summary:</td><td> errors = $err$, warn = $warn$, info = $info$, broken links = $brokenLinks$, pinned = $pinned$.  <button data-fhir-action=\"qa-codes\">Show Message Ids</button></td></tr>\r\n"+
       "</table>\r\n"+
       " <table class=\"grid\">\r\n"+
       "   <tr>\r\n"+
@@ -1182,7 +1156,7 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
   private final String startTemplate = 
       "<hr/>\r\n"+
       "<a name=\"$link$\"> </a>\r\n"+
-      "<h2><a href=\"$xlink$\">$path$</a> <span id=\"sv$id$\" class=\"toggle\" onclick=\"toggle('v$id$')\">Show Validation Information</span> <span class=\"vcount\" onclick=\"toggle('v$id$')\">$vsumm$</span></h2>\r\n"+
+      "<h2><a href=\"$xlink$\">$path$</a> <span id=\"sv$id$\" class=\"toggle\" data-fhir-action=\"qa-validation\" data-fhir-target=\"v$id$\">Show Validation Information</span> <span class=\"vcount\" data-fhir-action=\"qa-validation\" data-fhir-target=\"v$id$\">$vsumm$</span></h2>\r\n"+
       " <div style=\"border: 1px grey solid; display: none\" id=\"v$id$\">$signposts$</div>\r\n"+
       " <table class=\"grid\">\r\n";
   
@@ -1220,7 +1194,7 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
 
   private final String detailsTemplateTxLinkDiagnostics =
           "   <tr style=\"background-color: $color$\">\r\n"+
-                  "     <td><b>$path$</b></td><td><b>$level$</b></td><td><b>$msg$</b>$comment$ (from <a href=\"qa-txservers.html#$txsrvr$\">$txsrvr$</a>, see <a href=\"$tx$\">log</a>, or see <a href=\"#$vmid$\" onClick=\"document.getElementById('$vmid$').style.display='block'\">the servers logic</a>) <span class=\"code-value code-hidden\" style=\"font-size: 8px; color: navy\">$mid$</span><div id=\"$vmid$\" style=\"display:none\"><br/><pre>$diags$</pre></div></td>$ctxt$\r\n"+
+                  "     <td><b>$path$</b></td><td><b>$level$</b></td><td><b>$msg$</b>$comment$ (from <a href=\"qa-txservers.html#$txsrvr$\">$txsrvr$</a>, see <a href=\"$tx$\">log</a>, or see <a href=\"#$vmid$\" data-fhir-action=\"show\" data-fhir-target=\"$vmid$\">the servers logic</a>) <span class=\"code-value code-hidden\" style=\"font-size: 8px; color: navy\">$mid$</span><div id=\"$vmid$\" style=\"display:none\"><br/><pre>$diags$</pre></div></td>$ctxt$\r\n"+
                   "   </tr>\r\n";
 
   private final String detailsTemplateTxNoLink =
@@ -1230,12 +1204,12 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
 
   private final String detailsTemplateTxNoLinkDiagnostics =
           "   <tr style=\"background-color: $color$\">\r\n"+
-                  "     <td><b>$path$</b></td><td><b>$level$</b></td><td><b>$msg$</b>$comment$ (from <a href=\"qa-txservers.html#$txsrvr$\">$txsrvr$</a> - see <a href=\"#$vmid$\" onClick=\"document.getElementById('$vmid$').style.display='block'\">the servers logic</a>) <span class=\"code-value code-hidden\" style=\"font-size: 8px; color: navy\">$mid$</span><div id=\"$vmid$\" style=\"display:none\"><br/><pre>$diags$</pre></div></td>$ctxt$\r\n"+
+                  "     <td><b>$path$</b></td><td><b>$level$</b></td><td><b>$msg$</b>$comment$ (from <a href=\"qa-txservers.html#$txsrvr$\">$txsrvr$</a> - see <a href=\"#$vmid$\" data-fhir-action=\"show\" data-fhir-target=\"$vmid$\">the servers logic</a>) <span class=\"code-value code-hidden\" style=\"font-size: 8px; color: navy\">$mid$</span><div id=\"$vmid$\" style=\"display:none\"><br/><pre>$diags$</pre></div></td>$ctxt$\r\n"+
                   "   </tr>\r\n";
 
   private final String detailsTemplateWithExtraDetails = 
       "   <tr style=\"background-color: $color$\">\r\n"+
-      "     <td><b><a href=\"$pathlink$\">$path$</a></b></td><td><b>$level$</b></td><td><b>$msg$</b>$comment$ <span id=\"s$id$\" class=\"flip\" onclick=\"flip('$id$')\">Show Reasoning</span><div id=\"$id$\" style=\"display: none\"><p>&nbsp;</p>$msgdetails$</div> <span class=\"code-value code-hidden\" style=\"font-size: 8px; color: navy\">$mid$</span></td>$ctxt$\r\n"+
+      "     <td><b><a href=\"$pathlink$\">$path$</a></b></td><td><b>$level$</b></td><td><b>$msg$</b>$comment$ <span id=\"s$id$\" class=\"flip\" data-fhir-action=\"qa-reasoning\" data-fhir-target=\"$id$\">Show Reasoning</span><div id=\"$id$\" style=\"display: none\"><p>&nbsp;</p>$msgdetails$</div> <span class=\"code-value code-hidden\" style=\"font-size: 8px; color: navy\">$mid$</span></td>$ctxt$\r\n"+
       "   </tr>\r\n";
       
   private final String detailsTemplateWithLink = 

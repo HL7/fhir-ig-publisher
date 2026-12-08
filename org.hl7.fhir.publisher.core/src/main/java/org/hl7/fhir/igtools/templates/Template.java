@@ -63,6 +63,7 @@ import org.hl7.fhir.model.extensions.ExtensionDefinitions;
 import org.hl7.fhir.model.extensions.ExtensionUtilities;
 import org.hl7.fhir.services.context.IWorkerContext;
 import org.hl7.fhir.utilities.FileUtilities;
+import org.hl7.fhir.igtools.publisher.PublisherBase;
 import org.hl7.fhir.utilities.Utilities;
 import org.hl7.fhir.utilities.i18n.POObject;
 import org.hl7.fhir.utilities.i18n.POSource;
@@ -94,6 +95,7 @@ public class Template {
   private JsonObject configuration;
   
   private String templateDir;
+  private String ignoredJekyllConfig;
   private String root;
   private boolean canExecute;
   private String script;
@@ -707,6 +709,13 @@ public class Template {
   /**
    * Whether the template is trusted to run what it nominates: its ant script, and its pre-process transforms
    */
+  /**
+   * The jekyll configuration file in the template's content that wasn't copied (see beforeGenerateEvent), or null
+   */
+  public String getIgnoredJekyllConfig() {
+    return ignoredJekyllConfig;
+  }
+
   public boolean canExecute() {
     return canExecute;
   }
@@ -736,6 +745,9 @@ public class Template {
               FileUtils.copyDirectory(f, ManagedFileAccess.file(Utilities.path(tempDir, lang, f.getName())));
             }
           }
+        } else if (PublisherBase.isJekyllConfigFile(f.getName())) {
+          // the publisher gives jekyll its own configuration (see PublisherGenerator.runJekyll): the template's isn't used
+          ignoredJekyllConfig = Utilities.path("content", f.getName());
         } else {
           File nf = ManagedFileAccess.file(Utilities.path(tempDir, f.getName()));
           fileList.add(nf.getAbsolutePath());
