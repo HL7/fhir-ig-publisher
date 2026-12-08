@@ -195,6 +195,7 @@ public class PublisherFields {
     FilesystemPackageCacheManager pcm;
     TemplateManager templateManager;
     String rootDir;
+    boolean templateJekyllConfigNoted; // the QA has said that the template's _config.yml isn't used (once is enough)
     String templatePck;
     boolean templateLoaded;
     String folderToDelete;

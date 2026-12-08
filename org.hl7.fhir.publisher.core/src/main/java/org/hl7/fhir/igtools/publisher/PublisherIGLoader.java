@@ -855,11 +855,11 @@ public class PublisherIGLoader extends PublisherBase {
           break;
         case "i18n-default-lang":
           pf.hasTranslations = true;
-          pf.defaultTranslationLang = p.getValue();
+          pf.defaultTranslationLang = checkTranslationLang(pc, p.getValue());
           break;
         case "i18n-lang":
           pf.hasTranslations = true;
-          pf.translationLangs.add(p.getValue());
+          pf.translationLangs.add(checkTranslationLang(pc, p.getValue()));
           break;
         case "translation-supplements":
         case "translation-sources":
@@ -4758,7 +4758,49 @@ public class PublisherIGLoader extends PublisherBase {
     return changed;
   }
 
+  /**
+   * The languages of a multi-language IG (i18n-default-lang, i18n-lang) name folders in the output, and the language
+   * redirect pages send the browser to them (lang-redirects.js): so a language is only a language, and optionally a
+   * region - 'en', 'fr-CA', 'es-419' - and nothing else
+   */
+  private String checkTranslationLang(String param, String value) {
+    if (!isLanguageAndRegion(value)) {
+      throw new FHIRException("The IG parameter "+param+" is '"+value+"', which isn't a language, or a language and region (such as 'en', 'fr-CA' or 'es-419')");
+    }
+    return value;
+  }
+
+  /** 2 or 3 letters, then optionally '-' and a region: 2 letters or 3 digits */
+  static boolean isLanguageAndRegion(String value) {
+    if (value == null) {
+      return false;
+    }
+    int dash = value.indexOf('-');
+    String lang = dash < 0 ? value : value.substring(0, dash);
+    if (lang.length() < 2 || lang.length() > 3 || !allAscii(lang, true)) {
+      return false;
+    }
+    if (dash < 0) {
+      return true;
+    }
+    String region = value.substring(dash + 1);
+    return (region.length() == 2 && allAscii(region, true)) || (region.length() == 3 && allAscii(region, false));
+  }
+
+  private static boolean allAscii(String s, boolean letters) {
+    for (char c : s.toCharArray()) {
+      boolean ok = letters ? (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') : c >= '0' && c <= '9';
+      if (!ok) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private boolean loadPage(FetchedFile file) {
+    if (isIgnoredJekyllConfig(file)) {
+      return false;
+    }
     if (pf.resourceFileNames.contains(file.getPath())) {
       // the file has already been loaded as a resource, because this folder is both a path-resource folder and a
       // path-pages folder. If we loaded it as a page as well, it would be in pf.fileList twice, and the page copy

@@ -661,7 +661,8 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       } else if (m.getLevel() == ValidationMessage.IssueSeverity.ERROR && m.getType() != ValidationMessage.IssueType.NOTFOUND) {
         lf++;
       } else if (m.getLevel() == ValidationMessage.IssueSeverity.FATAL) {
-        throw new Exception(m.getMessage());
+        // the build stops before the QA is written, so say which file it's about
+        throw new Exception((m.getLocation() == null ? "" : m.getLocation()+": ")+m.getMessage());
       }
     }
     log("  ... "+Integer.toString(pf.inspector.total())+" html "+checkPlural("file", pf.inspector.total())+", "+Integer.toString(lf)+" "+checkPlural("page", lf)+" invalid xhtml ("+Integer.toString((lf*100)/(pf.inspector.total() == 0 ? 1 : pf.inspector.total()))+"%)");
@@ -4091,6 +4092,9 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       TimeTracker.Session tts = pf.tt.start("template");
       List<String> newFileList = new ArrayList<String>();
       checkOutcomes(pf.template.beforeGenerateEvent(pf.context, pf.publishedIg, pf.tempDir, pf.otherFilesRun, newFileList, allLangs()));
+      if (pf.template.getIgnoredJekyllConfig() != null) {
+        noteTemplateJekyllConfig(pf.template.getIgnoredJekyllConfig());
+      }
       // the fetched paths are canonical, and tempDir may not be (a symlink, or an 8.3 short name on Windows)
       String canonicalTempDir = new File(this.pf.tempDir).getCanonicalPath();
       for (String newFile: newFileList) {
@@ -4735,6 +4739,18 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     }
   }
 
+  /**
+   * The only configuration jekyll is given (see runJekyll()): the kramdown settings the templates used to provide in
+   * their own _config.yml, and nothing else
+   */
+  static final String JEKYLL_CONFIG = "# written by the IG publisher: the only configuration jekyll reads. A _config.yml from the template or the IG isn't used\n"
+      + "kramdown:\n"
+      + "  toc_levels: 1..3\n"
+      + "  smart_quotes: [\"apos\", \"apos\", \"quot\", \"quot\"]\n"
+      + "  typographic_symbols:\n"
+      + "    \"laquo\": \"<<\"\n"
+      + "    \"raquo\": \">>\"\n";
+
   private boolean runJekyll() throws IOException, InterruptedException {
     TimeTracker.Session tts = pf.tt.start("jekyll");
 
@@ -4749,9 +4765,11 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
     // jekyll runs over content that comes from the IG and the template, so it must not be able to run ruby from it:
     // * --safe turns off _plugins/ and plugins_dir
-    // * in safe mode jekyll still requires anything that is in both plugins and whitelist, and require takes a path as
-    //   well as a gem name, so the publisher's own config file, read after the IG's (later files win), empties them
-    // * --source on the command line, because _config.yml could otherwise nominate another folder (e.g. /) to publish
+    // * the configuration is the publisher's own, and the only one jekyll reads (--config): even in safe mode, jekyll's
+    //   configuration can run ruby (kramdown's template option is an ERB template, kramdown's input option is passed to
+    //   require, and so are plugins that are also in whitelist). A _config.yml from the template or the IG is never
+    //   copied here (see PublisherBase.isJekyllConfigFile)
+    // * --source on the command line, because a configuration could otherwise nominate another folder (e.g. /) to publish
     // * a Gemfile in the folder is evaluated (ruby) whether or not jekyll is in safe mode: JEKYLL_NO_BUNDLER_REQUIRE stops that
     // there's no use for a Gemfile where jekyll runs, and bundler evaluates one (it's ruby): refuse rather than rely on the environment
     String[] names = ManagedFileAccess.file(pf.tempDir).list();
@@ -4764,9 +4782,8 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     }
     File ownConfig = ManagedFileAccess.createTempFile("jekyll-publisher-", ".yml");
     ownConfig.deleteOnExit();
-    FileUtilities.stringToFile("# written by the IG publisher, and read after the IG's _config.yml so that it wins\nplugins: []\ngems: []\nwhitelist: []\n", ownConfig.getAbsolutePath());
-    File igConfig = ManagedFileAccess.file(Utilities.path(pf.tempDir, "_config.yml"));
-    String configFiles = igConfig.exists() ? igConfig.getAbsolutePath()+","+ownConfig.getAbsolutePath() : ownConfig.getAbsolutePath();
+    FileUtilities.stringToFile(JEKYLL_CONFIG, ownConfig.getAbsolutePath());
+    String configFiles = ownConfig.getAbsolutePath();
     Map<String, String> env = new HashMap<>(System.getenv());
     env.put("JEKYLL_NO_BUNDLER_REQUIRE", "true");
     env.remove("BUNDLE_GEMFILE");

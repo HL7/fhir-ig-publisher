@@ -1975,6 +1975,11 @@ public class HTMLInspector {
    * it, and a file a server may send without a type is checked for content a browser would read as html
    */
   private void checkNonPageFile(File f, List<ValidationMessage> messages) throws IOException {
+    if (OutputFileSecurity.isCompressedSvg(f.getName())) {
+      reportActiveContent(messages, f.getAbsolutePath(), List.of(new PageScriptPolicy.Violation(null,
+        "Compressed svg (.svgz) isn't allowed: a server may send it as svg, and a browser would run any script in it, but it can't be checked. Use .svg")), "SVGZ_NOT_ALLOWED");
+      return;
+    }
     OutputFileSecurity.FileKind kind = OutputFileSecurity.kind(f.getName());
     if (kind == OutputFileSecurity.FileKind.XML) {
       reportActiveContent(messages, f.getAbsolutePath(), OutputFileSecurity.checkXml(f, scriptPolicy), "XML_ACTIVE_CONTENT");

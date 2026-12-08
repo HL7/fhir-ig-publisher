@@ -103,11 +103,26 @@ public class OutputFileSecurity {
   }
 
   /**
+   * Compressed svg (.svgz): a server may send it as svg (with Content-Encoding gzip), and then a browser runs the
+   * script in it, but it can't be checked as it is. Not allowed in the output (use .svg)
+   */
+  public static boolean isCompressedSvg(String name) {
+    return name.toLowerCase(Locale.ROOT).endsWith(".svgz");
+  }
+
+  /**
    * How a browser might read a file that is sent without a type: "xml" if it starts with &lt;?xml, "html" if it
-   * otherwise starts with &lt; (after whitespace and a byte order mark), else null (text or binary, which never runs)
+   * otherwise starts with &lt; (after whitespace and a byte order mark), else null (text or binary, which never runs).
+   * The file is read in the encoding its byte order mark says (UTF-16 or UTF-32, as a browser reads it), else UTF-8
    */
   public static String sniff(File f) throws IOException {
-    try (Reader r = new BufferedReader(new InputStreamReader(ManagedFileAccess.inStream(f), StandardCharsets.UTF_8))) {
+    InputStream in = new java.io.BufferedInputStream(ManagedFileAccess.inStream(f));
+    in.mark(4);
+    byte[] bom = new byte[4];
+    int bomLength = in.readNBytes(bom, 0, 4);
+    in.reset();
+    java.nio.charset.Charset cs = bomCharset(bom, bomLength);
+    try (Reader r = new BufferedReader(new InputStreamReader(in, cs))) {
       int c;
       do {
         c = r.read();
@@ -119,6 +134,26 @@ public class OutputFileSecurity {
       int n = r.read(buf);
       return n == 4 && "?xml".equalsIgnoreCase(new String(buf)) ? "xml" : "html";
     }
+  }
+
+  /**
+   * The encoding a byte order mark says (the decoder leaves the mark itself as U+FEFF, which sniff() skips): UTF-32
+   * before UTF-16, because the UTF-32LE mark starts with the UTF-16LE one. UTF-8 if there's no mark
+   */
+  static java.nio.charset.Charset bomCharset(byte[] b, int n) {
+    if (n >= 4 && b[0] == 0 && b[1] == 0 && (b[2] & 0xFF) == 0xFE && (b[3] & 0xFF) == 0xFF) {
+      return java.nio.charset.Charset.forName("UTF-32BE");
+    }
+    if (n >= 4 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xFE && b[2] == 0 && b[3] == 0) {
+      return java.nio.charset.Charset.forName("UTF-32LE");
+    }
+    if (n >= 2 && (b[0] & 0xFF) == 0xFE && (b[1] & 0xFF) == 0xFF) {
+      return StandardCharsets.UTF_16BE;
+    }
+    if (n >= 2 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xFE) {
+      return StandardCharsets.UTF_16LE;
+    }
+    return StandardCharsets.UTF_8;
   }
 
   /**
