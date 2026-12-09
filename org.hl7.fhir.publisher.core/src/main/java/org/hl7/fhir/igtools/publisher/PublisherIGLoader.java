@@ -2328,7 +2328,7 @@ public class PublisherIGLoader extends PublisherBase {
   private void confineFileAccess(String root, List<String> linksOut) throws IOException {
     List<String> paths = confinedPaths(settings.getMode(), root, linksOut, pf.pcm == null ? null : pf.pcm.getFolder(), settings.getPackageCacheFolder(),
         settings.getPackagesFolder(), settings.getSourceDir(), settings.getDestDir(), FhirSettings.getFilePath());
-    ManagedFileAccess.setAllowedPaths(paths);
+    ManagedFileAccess.setAllowedPaths(withCanonicalNames(paths));
     if (paths != null) {
       log("File access limited to the folders: "+String.join(", ", ManagedFileAccess.getAllowedPaths()));
     }
@@ -2347,8 +2347,40 @@ public class PublisherIGLoader extends PublisherBase {
     if (folders.isEmpty()) {
       return;
     }
-    ManagedFileAccess.addAllowedPaths(folders);
+    ManagedFileAccess.addAllowedPaths(withCanonicalNames(folders));
     log("File access also allowed to the template folders in ig.ini: "+String.join(", ", folders));
+  }
+
+  /**
+   * The folders, and each one also by the name File.getCanonicalPath() gives it, where that's different. On Windows with
+   * Java 24+, a folder on a mapped drive (K:\ig) is canonically its share (\\server\share\ig), and the publisher lists
+   * files by their canonical path (SimpleFetcher), so they were refused as outside the allowed folders. It's the same
+   * folder under the name the file system gives it, so nothing more is allowed.
+   * <p>
+   * Core 7.0.11 does this in ManagedFileAccess itself (and drops the duplicates); this is for the core releases before it
+   *
+   * @return null if folders is null (file access isn't limited)
+   */
+  static List<String> withCanonicalNames(List<String> folders) {
+    if (folders == null) {
+      return null;
+    }
+    List<String> res = new ArrayList<>(folders);
+    for (String folder : folders) {
+      try {
+        File f = ManagedFileAccess.file(folder);
+        if (f.isDirectory()) {
+          String canonical = f.getCanonicalPath();
+          // where the canonical name is the real path (as for a symbolic link), ManagedFileAccess has it already
+          if (!res.contains(canonical) && !canonical.equals(f.toPath().toRealPath().toString())) {
+            res.add(canonical);
+          }
+        }
+      } catch (IOException | SecurityException e) {
+        // the folder is allowed by its own name, as before
+      }
+    }
+    return res;
   }
 
   /**
