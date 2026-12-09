@@ -973,7 +973,7 @@ public class CrossViewRenderer extends Renderer {
     x.para().tx("" + (tbl.getChildNodes().size() - 1) + " Extensions");
     x.jsSrc("assets/js/table.js");
 
-    x.button(null, "copy", null).attribute("onclick", "clearAllFilters('"+prefix+"')").style("padding: 8px 16px; background-color: #f0f0f0; border: 1px solid #ccc; border-radius: 4px; cursor: pointer;").tx("Clear All Filters");
+    x.button(null, "copy", null).attribute("data-fhir-action", "clear-filters").attribute("data-fhir-table", prefix).style("padding: 8px 16px; background-color: #f0f0f0; border: 1px solid #ccc; border-radius: 4px; cursor: pointer;").tx("Clear All Filters");
     return new XhtmlComposer(false, true).compose(x.getChildNodes());
   }
 

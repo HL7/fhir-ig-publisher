@@ -104,11 +104,11 @@ public class IGRegistryMaintainer {
     }
 
     public void markWithdrawn(String withdrawalReason) {
-      entry.add("withdrawnReason", withdrawalReason);
+      entry.set("withdrawnReason", withdrawalReason);
     }
 
     public void markReplacedBy(String replacedBy) {
-      entry.add("replacedBy", replacedBy);
+      entry.set("replacedBy", replacedBy);
     }
 
     public String description() {

@@ -662,7 +662,71 @@ public class PublisherBase implements ILoggingService {
     //  	}
   }
 
+  /**
+   * Whether a file is jekyll's configuration file (_config.yml, or the .yaml / .toml forms). The publisher gives jekyll
+   * its own configuration (see PublisherGenerator.runJekyll), because jekyll's configuration can run ruby, so these are
+   * never copied to where jekyll runs
+   */
+  public static boolean isJekyllConfigFile(String name) {
+    return name != null && Utilities.existsInList(name.toLowerCase(Locale.ROOT), "_config.yml", "_config.yaml", "_config.toml");
+  }
+
+  /**
+   * A jekyll configuration file in a page folder (see isJekyllConfigFile) isn't loaded. One from the template (its
+   * folders, or what its scripts made in the temp folder) is noted in the QA. One from the IG stops the ci-build (and
+   * builds for publication); otherwise the QA says it's not acceptable there
+   *
+   * @return true if the file is a jekyll configuration file, which the caller mustn't load
+   */
+  protected boolean isIgnoredJekyllConfig(FetchedFile file) {
+    if (file.getPath() == null || !isJekyllConfigFile(new File(file.getPath()).getName())) {
+      return false;
+    }
+    if (isInFolder(file.getPath(), new File(pf.rootDir, "template").getPath()) || isInFolder(file.getPath(), pf.tempDir)) {
+      noteTemplateJekyllConfig(file.getPath());
+    } else if (activeContentStops()) {
+      throw new FHIRException("The IG has a jekyll configuration file ("+file.getPath()+"). That is not allowed on the ci-build: the IG Publisher "
+          + "provides jekyll's configuration itself, because jekyll's configuration can run code. Remove it from the IG");
+    } else {
+      // the location of a Publisher message is a FHIRPath, so the file is named in the message
+      pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.BUSINESSRULE, "ImplementationGuide",
+          "The IG has a jekyll configuration file ("+relativeToRoot(file.getPath())+"). It is not used (the IG Publisher provides jekyll's configuration itself, because jekyll's "
+          + "configuration can run code), and it is not acceptable on the ci-build, which will refuse to build the IG. Remove it from the IG",
+          ValidationMessage.IssueSeverity.WARNING).setMessageId("IG_JEKYLL_CONFIG"));
+    }
+    return true;
+  }
+
+  /** a hint in the QA, once, that the template's jekyll configuration file wasn't used */
+  protected void noteTemplateJekyllConfig(String path) {
+    if (!pf.templateJekyllConfigNoted) {
+      pf.templateJekyllConfigNoted = true;
+      pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.INFORMATIONAL, "ImplementationGuide",
+          "The template provides a jekyll configuration file ("+relativeToRoot(path)+"), which is ignored: the IG Publisher provides jekyll's configuration itself",
+          ValidationMessage.IssueSeverity.INFORMATION).setMessageId("TEMPLATE_JEKYLL_CONFIG"));
+    }
+  }
+
+  /** the path relative to the IG's root folder, for a message (or the path, if it isn't in it) */
+  private String relativeToRoot(String path) {
+    String root = pf.rootDir.endsWith(File.separator) ? pf.rootDir : pf.rootDir + File.separator;
+    return path.startsWith(root) ? path.substring(root.length()) : path;
+  }
+
+  private static boolean isInFolder(String path, String folder) {
+    try {
+      String f = new File(folder).getCanonicalPath();
+      String p = new File(path).getCanonicalPath();
+      return p.startsWith(f + File.separator);
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
   protected boolean loadPrePage(FetchedFile file, PreProcessInfo ppinfo) {
+    if (isIgnoredJekyllConfig(file)) {
+      return false;
+    }
     FetchedFile existing = pf.altMap.get("pre-page/"+file.getPath());
     if (existing == null || existing.getTime() != file.getTime() || existing.getHash() != file.getHash()) {
       file.setProcessMode(ppinfo.hasXslt() && !file.getPath().endsWith(".md") ? FetchedFile.PROCESS_XSLT : FetchedFile.PROCESS_NONE);
@@ -979,6 +1043,17 @@ public class PublisherBase implements ILoggingService {
 
   protected boolean isSameResource(ImplementationGuide.ImplementationGuideDefinitionResourceComponent ir, CanonicalResource mr) {
     return ir.getReference().getReference().equals(mr.fhirType()+"/"+mr.getId());
+  }
+
+  /**
+   * Whether active content that isn't allowed stops the build, and pages carry the content security policy: the
+   * ci-build, and builds for publication (unless -publish-allow-active-content). Not other builds: the policy stops
+   * scripts on pages opened from disk
+   */
+  protected boolean activeContentStops() {
+    boolean ci = settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD || settings.getMode() == PublisherUtils.IGBuildMode.WEBSERVER;
+    boolean publishing = (settings.isPublishing() || settings.isPublicationProcess()) && !settings.isPublishAllowActiveContent();
+    return ci || publishing;
   }
 
   protected String preProcessMarkdown(String description) throws Exception {

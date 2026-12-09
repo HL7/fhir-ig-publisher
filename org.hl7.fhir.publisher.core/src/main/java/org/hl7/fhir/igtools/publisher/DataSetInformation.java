@@ -1,11 +1,13 @@
 package org.hl7.fhir.igtools.publisher;
 
 import lombok.Getter;
+import org.hl7.fhir.exceptions.FHIRException;
 import org.hl7.fhir.model.ModelContext;
 import org.hl7.fhir.model.core.formats.JsonParser;
 import org.hl7.fhir.model.core.SearchParameter;
 import org.hl7.fhir.utilities.CommaSeparatedStringBuilder;
 import org.hl7.fhir.utilities.Utilities;
+import org.hl7.fhir.utilities.json.model.JsonArray;
 import org.hl7.fhir.utilities.json.model.JsonObject;
 
 import java.io.FileInputStream;
@@ -25,6 +27,14 @@ public class DataSetInformation {
 
   public DataSetInformation(JsonObject config) {
     this.config = config;
+    if (config.has("detail") && !isPlainPageName(config.asString("detail"))) {
+      // datasets.js makes links to it in the browser, where nothing checks them
+      throw new FHIRException("The dataset 'detail' must be the name of a page in the IG (letters, digits, '-', '_', '.', ending .html): "+config.asString("detail"));
+    }
+  }
+
+  static boolean isPlainPageName(String s) {
+    return s != null && s.matches("[A-Za-z0-9][A-Za-z0-9_\\-.]*\\.html?") && !s.contains("..");
   }
 
   public void load(String rootDir) throws IOException {
@@ -124,52 +134,42 @@ public class DataSetInformation {
             "  font-size: 12px;\n" +
             "}" +
             "  </style>\n"+
-            "  <script src=\""+name()+"-data.js\"></script>\n" +
+            "  <script src=\""+Utilities.escapeXml(name())+"-data.js\"></script>\n" +
             "  <script src=\"assets/js/datasets.js\"></script>\n" +
-            "  <script>\n" +
-            "    // Initialize\n" +
-            "    const id = getIdParam();\n" +
-            "    loadResource(id);\n" +
-            "  </script>";
+            // no inline script: fhir-publisher-scripts.js starts the page (loadResource(getIdParam()))
+            "  <div data-ds-detail=\"true\" style=\"display: none\"></div>";
   }
 
+  /**
+   * The search page. No inline script: the configuration is in a data- attribute (as json, escaped), and
+   * fhir-publisher-scripts.js passes it to datasets.js's init(). The values come from the IG (search parameter codes and
+   * titles, the detail page), so they're data, never script text
+   */
   private String buildScript() {
-    StringBuilder b = new StringBuilder();
-    b.append(
-            "  <script src=\""+name()+"-index.js\"></script>\n" +
-            "  <script src=\"assets/js/datasets.js\"></script>\n" +
-            "  <script>\n" +
-            "  cfg = {\n" +
-            "    // Search parameters: list of column names to search on\n" +
-            "    searchParams: [");
-    List<String> list = new ArrayList<>();
+    JsonObject cfg = new JsonObject();
+    JsonArray params = cfg.forceArray("searchParams");
     for (SearchParameter sp : searchParameters) {
-      list.add("'"+sp.getCode()+"'");
+      params.add(sp.getCode());
     }
-    b.append(CommaSeparatedStringBuilder.join(", ", list));
-    b.append("],\n" +
-            "    \n" +
-            "    // Columns to display in results table\n" +
-            "    // Each entry: { key: 'columnName', label: 'Display Label' }\n" +
-            "    displayColumns: [\n" +
-            "      { key: 'id', label: 'Code', isLink: true }");
+    JsonArray cols = cfg.forceArray("displayColumns");
+    JsonObject idCol = new JsonObject();
+    idCol.add("key", "id");
+    idCol.add("label", "Code");
+    idCol.add("isLink", true);
+    cols.add(idCol);
     for (SearchParameter sp : columns) {
-      b.append(",\n      { key: '" + sp.getCode() + "', label: '" + sp.getTitle() + "' }");
+      JsonObject col = new JsonObject();
+      col.add("key", sp.getCode());
+      col.add("label", sp.getTitle());
+      cols.add(col);
     }
-    b.append(
-            "\n    ],\n" +
-            "    \n" +
-            "    // Detail page URL (id will be appended as query param)\n" +
-            "    detailPage: '"+config.asString("detail")+"',\n" +
-            "    \n" +
-            "    // Maximum results to display\n" +
-            "    maxResults: 100\n" +
-            "  };\n" +
-            "\n" +
-            "    // Run on page load\n" +
-            "    init(cfg);\n" +
-            "  </script>\n");
-    return b.toString();
+    if (config.has("detail")) {
+      cfg.add("detailPage", config.asString("detail"));
+    }
+    cfg.add("maxResults", 100);
+    return "  <script src=\""+Utilities.escapeXml(name())+"-index.js\"></script>\n" +
+        "  <script src=\"assets/js/datasets.js\"></script>\n" +
+        "  <div data-ds-config=\""+Utilities.escapeXml(org.hl7.fhir.utilities.json.parser.JsonParser.compose(cfg, false))+"\" style=\"display: none\"></div>\n";
   }
 
   private String buildForm() {
@@ -177,7 +177,9 @@ public class DataSetInformation {
     b.append(" <form method=\"GET\" id=\"searchForm\">\n" +
             "   <table class=\"grid\"><tr>\r\n");
     for (SearchParameter sp : searchParameters) {
-      b.append("<td><label for=\"" + sp.getCode() + "\">" + sp.getTitle() + "</label><input name=\"" + sp.getCode() + "\" id=\"" + sp.getCode() + "\" placeholder=\"" + sp.getDescription() + "\" type=\"text\"/></td>\r\n");
+      // the values come from the IG: escaped
+      String code = Utilities.escapeXml(sp.getCode());
+      b.append("<td><label for=\"" + Utilities.escapeXml(code) + "\">" + Utilities.escapeXml(sp.getTitle()) + "</label><input name=\"" + Utilities.escapeXml(code) + "\" id=\"" + Utilities.escapeXml(code) + "\" placeholder=\"" + Utilities.escapeXml(sp.getDescription()) + "\" type=\"text\"/></td>\r\n");
     }
     b.append("<td><button type=\"submit\">Search</button></td></tr></table>\n" +
             "  </form>");

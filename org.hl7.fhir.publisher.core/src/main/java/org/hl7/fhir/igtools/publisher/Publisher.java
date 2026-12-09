@@ -48,6 +48,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -163,7 +164,7 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
   public static final long JEKYLL_TIMEOUT = 60000 * 5; // 5 minutes....
   public static final long FSH_TIMEOUT = 60000 * 5; // 5 minutes....
   public static final int PRISM_SIZE_LIMIT = 16384;
-  public static final String TOOLING_IG_CURRENT_RELEASE = "1.3.0";
+  public static final String TOOLING_IG_CURRENT_RELEASE = "1.3.1";
   public static final String PACKAGE_CACHE_FOLDER_PARAM = "-package-cache-folder";
 
   private PublisherIGLoader loader;
@@ -297,10 +298,13 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
     settings.getNoValidate().addAll(cliNoValidate);
     HierarchicalTableGenerator.ACTIVE_TABLES = false;
     HierarchicalTableGenerator.uuid = UUIDUtilities.makeUuidLC();
+    TrustedScripts.reset();
     ResourceComparer.resetCounter(); // comparison page ids
   }
 
   private void build(String rootDir) throws Exception {
+    // every build, the first included (resetForRebuild is only for the ones after it in watch mode)
+    HierarchicalTableGenerator.NO_INLINE_SCRIPTS = true; // IG pages can't have inline scripts: see fhir-publisher-scripts.js
     pf = new PublisherFields();
     loader.setPf(pf);
     processor.setPf(pf);
@@ -612,6 +616,13 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
       log("Built. "+ pf.tt.report());
       log("Generating QA");
       log("Validation output in "+val.generate(pf.sourceIg.getName(), pf.errors, pf.fileList, Utilities.path(settings.getDestDir() != null ? settings.getDestDir() : pf.outputDir, "qa.html"), pf.suppressedMessages, pinSummary()));
+      if (activeContentStops()) {
+        // the publisher's own pages, written after the pages were checked: they get the content security policy too
+        insertPolicyInQaPages(pf.outputDir);
+        if (settings.getDestDir() != null) {
+          insertPolicyInQaPages(settings.getDestDir());
+        }
+      }
       recordOutcome(null, val);
       if (pf.rapido != null) {
         pf.rapido.save();
@@ -1383,7 +1394,31 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
     return b.toString();
   }
 
+  private void insertPolicyInQaPages(String folder) throws IOException {
+    File[] files = ManagedFileAccess.file(folder).listFiles();
+    if (files == null) {
+      return;
+    }
+    for (File f : files) {
+      if (f.isFile() && f.getName().startsWith("qa") && f.getName().endsWith(".html")) {
+        String src = FileUtilities.fileToString(f);
+        if (!src.contains("http-equiv=\"Content-Security-Policy\"")) {
+          FileUtilities.stringToFile(PageScriptPolicy.insertPolicy(src), f);
+        }
+      }
+    }
+  }
+
   public static void main(String[] args) throws Exception {
+    main(args, null);
+  }
+
+  /**
+   * As main(), but for a single IG build, configure (if not null) can change the build's settings once the command
+   * line has been read: for settings that aren't (and mustn't be) command line parameters, such as the folder that a
+   * publication build's copy of the IG was made from (see PublicationProcess)
+   */
+  public static void main(String[] args, Consumer<PublisherSettings> configure) throws Exception {
     int exitCode = 0;
 
     // Prevents SLF4J(I) from printing unnecessary info to the console.
@@ -1754,6 +1789,12 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
       if (CliParams.hasNamedParam(args, CommittedScriptPermission.PARAMETER)) {
         self.settings.setAllowCommittedScripts(true);
       }
+      if (CliParams.hasNamedParam(args, "-publish-allow-active-content")) {
+        self.settings.setPublishAllowActiveContent(true);
+      }
+      if (CliParams.hasNamedParam(args, "-publish-process")) {
+        self.settings.setPublicationProcess(true);
+      }
       if (CliParams.hasNamedParam(args, "-jekyll")) {
         self.settings.setJekyllCommand(CliParams.getNamedParam(args, "-jekyll"));
       }
@@ -1807,6 +1848,9 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
         TerminologyClientContext.setAllowNonConformantServers(true);
       }
       TerminologyClientContext.setCanAllowNonConformantServers(true);
+      if (configure != null) {
+        configure.accept(self.settings);
+      }
       try {
         self.execute();
         if (CliParams.hasNamedParam(args, "-no-errors")) {
@@ -1853,6 +1897,7 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
       FhirSettings.setExplicitFilePath(CliParams.getNamedParam(args, FHIR_SETTINGS_PARAM));
     }
     ManagedWebAccess.loadFromFHIRSettings();
+    ManagedWebAccess.setUserAgent("fhir/publisher/" + IGVersionUtil.getVersion());
     if (CliParams.hasNamedParam(args, SSRF_PROTECTION_ENABLED_PARAM)) {
       String ssrfProtectionEnabled = CliParams.getNamedParam(args, SSRF_PROTECTION_ENABLED_PARAM);
       if ("false".equalsIgnoreCase(ssrfProtectionEnabled)) {
@@ -2214,10 +2259,20 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
 
   }
 
+  /**
+   * Builds the IG in path, in this JVM (the template releaser builds one template after another). The build limits file
+   * access to its own folders (see PublisherIGLoader.confineFileAccess); that's put back as it was afterwards, or the
+   * next build couldn't read its own folder
+   */
   public static void publishDirect(String path) throws Exception {
     Publisher self = new Publisher();
-    self.setConfigFile(Publisher.determineActualIG(path, PublisherUtils.IGBuildMode.PUBLICATION));
-    self.execute();
+    List<String> allowedPaths = ManagedFileAccess.getAllowedPaths();
+    try {
+      self.setConfigFile(Publisher.determineActualIG(path, PublisherUtils.IGBuildMode.PUBLICATION));
+      self.execute();
+    } finally {
+      ManagedFileAccess.setAllowedPaths(allowedPaths);
+    }
     self.settings.setTxServer(FhirSettings.getTxFhirProduction());
     if (self.countErrs(self.pf.errors) > 0) {
       throw new Exception("Building IG '"+path+"' caused an error");
