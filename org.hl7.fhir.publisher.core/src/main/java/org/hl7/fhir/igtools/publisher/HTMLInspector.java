@@ -951,8 +951,8 @@ public class HTMLInspector {
   }
 
   private boolean hasHTTPRedirect(XhtmlNode x) {
-    // a meta http-equiv (Content-Type) marks a page made with the template; the content security policy
-    // doesn't, since on the ci-build every page starts with it, template or not
+    // the footer check is for pages made with the template, which have a meta http-equiv (Content-Type).
+    // On the ci-build every page has the content security policy meta, so that one doesn't count
     if ("meta".equals(x.getName()) && x.hasAttribute("http-equiv") && !"Content-Security-Policy".equalsIgnoreCase(x.getAttribute("http-equiv")))
       return true;
     for (XhtmlNode c : x.getChildNodes())
