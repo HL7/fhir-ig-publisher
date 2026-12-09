@@ -782,6 +782,20 @@ public class Template {
       return null;
   }
 
+  /**
+   * Why a watch mode page rebuild (see PageRebuild) can't be used with this template, or null if it can. A page rebuild
+   * doesn't run the onLoad and onGenerate scripts again, which is safe because they don't read the page content (only
+   * the IG resource, which a page edit doesn't change, and files a page rebuild doesn't take, see
+   * PageRebuild.pagesFor()). The onJekyll script runs on the temp folder, which has the pages in it, so a template that
+   * has one gets a complete build. (The onCheck script runs again in a page rebuild)
+   */
+  public String whyNoPageRebuild() {
+    if (targetOnJekyll != null) {
+      return "the template runs a script before Jekyll";
+    }
+    return null;
+  }
+
   public Map<String, List<ValidationMessage>> onCheckEvent(IWorkerContext context, ImplementationGuide ig) throws IOException, FHIRException {
     if (targetOnCheck != null) {
       Map<String, List<ValidationMessage>> messages = new HashMap<String, List<ValidationMessage>>();
