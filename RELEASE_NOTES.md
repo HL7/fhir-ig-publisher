@@ -1,0 +1,1 @@
+* QA: pages that only have the content security policy as meta http-equiv (the language redirect pages, the search form, pages the IG provides as they are) aren't checked for the template footer (igtool="footer"), as before the policy was added

@@ -951,7 +951,9 @@ public class HTMLInspector {
   }
 
   private boolean hasHTTPRedirect(XhtmlNode x) {
-    if ("meta".equals(x.getName()) && x.hasAttribute("http-equiv"))
+    // the content security policy doesn't count: every page has it, including those without the template
+    // footer (the language redirect pages, the search form, pages the IG provides as they are)
+    if ("meta".equals(x.getName()) && x.hasAttribute("http-equiv") && !"Content-Security-Policy".equalsIgnoreCase(x.getAttribute("http-equiv")))
       return true;
     for (XhtmlNode c : x.getChildNodes())
       if (hasHTTPRedirect(c))
