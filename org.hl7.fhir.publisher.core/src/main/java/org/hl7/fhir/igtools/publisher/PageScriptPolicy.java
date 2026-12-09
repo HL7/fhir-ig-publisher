@@ -311,7 +311,21 @@ public class PageScriptPolicy {
       rel = rel.substring(0, i);
     }
     rel = rel.replace('\\', '/');
-    File f = rel.startsWith("/") ? new File(outputRoot, rel.substring(1)) : new File(pageFile.getParentFile(), rel);
+    // a browser resolves the src against the page's own URL, where the IG sits under a path on the server (e.g.
+    // build.fhir.org/ig/org/repo/): a src that starts with '/' resolves against the site root, not the IG, and a
+    // percent-encoded src ('%2e%2e/', '%2f') is decoded by the browser but not here. Either way the file this check
+    // reads isn't the file the browser loads, so the trusted-script guarantee wouldn't hold - and the page's CSP
+    // ('self') covers the whole site, so such a src could pull any file on the host (another IG's, or an inert file
+    // of this IG's that the browser runs as script). No IG or template has a legitimate reason to write one
+    if (rel.startsWith("/")) {
+      res.add(new Violation(path, "The script '" + src + "' starts with '/', so on the server it resolves against the site root, not the IG, and can't be checked as a trusted script: make it relative to the page"));
+      return;
+    }
+    if (rel.indexOf('%') >= 0) {
+      res.add(new Violation(path, "The script '" + src + "' is percent-encoded: a browser decodes it but the publisher doesn't, so they would load different files. Write the path without percent-encoding"));
+      return;
+    }
+    File f = new File(pageFile.getParentFile(), rel);
     String abs = f.getCanonicalPath();
     if (!abs.startsWith(outputRoot + File.separator)) {
       res.add(new Violation(path, "The script '" + src + "' is not in the IG's output"));
