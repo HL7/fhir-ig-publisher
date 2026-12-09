@@ -2,7 +2,6 @@ package org.hl7.fhir.igtools.templates;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -11,10 +10,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.Set;
 import java.util.List;
 
 import org.hl7.fhir.exceptions.FHIRException;
@@ -281,6 +278,92 @@ class TemplateManagerTest {
     assertTrue(LocalTemplateTrust.isTrusted(settingsFile(), folder("template")));
   }
 
+  /** the same scripted template (see scriptedInPlaceTemplate()) in the IG at ig, and the IG's copy at copy */
+  private Path scriptedTemplateInIGAndCopy(String ig, String copy) throws IOException {
+    Path marker = dir.resolve("marker.txt");
+    for (String f : new String[] {ig, copy}) {
+      write(f + "/template/config.json", "{\"script\": \"scripts/ant.xml\", \"otherScripts\": [], \"targets\": {\"onLoad\": \"onLoad\"}}");
+      write(f + "/template/scripts/ant.xml", "<project name=\"test\">\n<touch file=\"" + marker + "\"/>\n<target name=\"onLoad\"/>\n</project>\n");
+    }
+    return marker;
+  }
+
+  private TemplateManager managerForCopyOf(String ig) {
+    TemplateManager tm = manager();
+    tm.setSourceFolder(folder(ig));
+    return tm;
+  }
+
+  /**
+   * A publication build builds a copy of the IG: its own template is trusted as the one in the folder it was copied
+   * from, which is what the user trusted
+   */
+  @Test
+  void aCopysTemplateIsTrustedAsTheTemplateItWasCopiedFrom() throws IOException {
+    Path marker = scriptedTemplateInIGAndCopy("ig", "copy");
+    LocalTemplateTrust.addTrust(settingsFile(), folder("ig/template"));
+
+    managerForCopyOf("ig").loadTemplate("#template", folder("copy"), "x.y", false, false, false);
+
+    assertTrue(Files.exists(marker));
+  }
+
+  /** ... but only if it's still the same: otherwise, trusting one template would let a different one run */
+  @ParameterizedTest
+  @ValueSource(strings = {"changed", "added", "removed"})
+  void aCopysTemplateThatIsDifferentIsNotTrustedAsTheTemplateItWasCopiedFrom(String change) throws IOException {
+    Path marker = scriptedTemplateInIGAndCopy("ig", "copy");
+    switch (change) {
+      case "changed": write("copy/template/scripts/ant.xml", "<project name=\"other\"/>"); break;
+      case "added": write("copy/template/scripts/more.xml", "<project name=\"other\"/>"); break;
+      default: write("ig/template/scripts/more.xml", "<project name=\"other\"/>"); break; // in the IG, not the copy
+    }
+    LocalTemplateTrust.addTrust(settingsFile(), folder("ig/template"));
+
+    FHIRException e = assertThrows(FHIRException.class, () -> managerForCopyOf("ig").loadTemplate("#template", folder("copy"), "x.y", false, false, false));
+
+    assertTrue(e.getMessage().contains("The template '" + folder("copy/template") + "' runs scripts"), e.getMessage());
+    assertFalse(Files.exists(marker));
+  }
+
+  /** .git isn't copied for a publication build, so it doesn't count as a difference */
+  @Test
+  void aCopysTemplateIsTheSameWithoutGit() throws IOException {
+    Path marker = scriptedTemplateInIGAndCopy("ig", "copy");
+    write("ig/template/.git/HEAD", "ref: refs/heads/main");
+    LocalTemplateTrust.addTrust(settingsFile(), folder("ig/template"));
+
+    managerForCopyOf("ig").loadTemplate("#template", folder("copy"), "x.y", false, false, false);
+
+    assertTrue(Files.exists(marker));
+  }
+
+  /** -trust-template in a publication run records the template it was copied from, not the copy, which is temporary */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void trustingACopysTemplateRecordsTheTemplateItWasCopiedFrom(boolean byFolder) throws IOException {
+    Path marker = scriptedTemplateInIGAndCopy("ig", "copy");
+    TemplateManager tm = managerForCopyOf("ig");
+    tm.setTrustTemplate(byFolder ? folder("ig/template") : "#template");
+
+    tm.loadTemplate("#template", folder("copy"), "x.y", false, false, false);
+
+    assertTrue(Files.exists(marker));
+    assertTrue(LocalTemplateTrust.isTrusted(settingsFile(), folder("ig/template")));
+    assertFalse(LocalTemplateTrust.isTrusted(settingsFile(), folder("copy/template")));
+  }
+
+  /** without the folder it was copied from, a copy's template is just a template in another folder */
+  @Test
+  void aTemplateIsNotTrustedAsATemplateInAnotherFolder() throws IOException {
+    Path marker = scriptedTemplateInIGAndCopy("ig", "copy");
+    LocalTemplateTrust.addTrust(settingsFile(), folder("ig/template"));
+
+    assertThrows(FHIRException.class, () -> manager().loadTemplate("#template", folder("copy"), "x.y", false, false, false));
+
+    assertFalse(Files.exists(marker));
+  }
+
   /** an absolute path is kept as it is (normalised): a # in a folder name isn't a version */
   @Test
   void anAbsolutePathIsTrustedAsItIsEvenWithAHashInIt() {
@@ -460,111 +543,6 @@ class TemplateManagerTest {
     assertEquals(Collections.singletonList(folder("override")), tm.getLocalFolders());
   }
 
-  private static final String SCRIPT = "\"script\": \"scripts/ant.xml\", \"targets\": {\"onGenerate\": \"onGenerate\"}, \"otherScripts\": []";
-  private static final String UNDECLARED = "the template doesn't declare what its scripts read (script-inputs in its config.json)";
-
-  /** a template in a local folder (an ig.ini override), with its config.json (if not null) and files */
-  private void template(String name, String base, String config, String... files) throws IOException {
-    write(name + "/package/package.json", "{\"name\": \"" + name + "\", \"version\": \"1.0.0\", \"type\": \"fhir.template\""
-        + (base == null ? "" : ", \"base\": \"" + base + "\", \"dependencies\": {\"" + base + "\": \"1.0.0\"}") + "}");
-    if (config != null) {
-      write(name + "/config.json", config);
-    }
-    for (String f : files) {
-      write(name + "/" + f, "<project/>");
-    }
-  }
-
-  private Template load(String name) throws IOException {
-    StringBuilder ini = new StringBuilder("[IG]\nig = input/ig.xml\ntemplate = " + name + "#1.0.0\n");
-    for (String t : new String[] {"base.t", "middle.t", "child.t"}) {
-      ini.append(t).append(" = ").append(t).append("\n");
-    }
-    write("ig.ini", ini.toString());
-    allowOverrides();
-    TemplateManager tm = manager();
-    tm.setTrustTemplate("all"); // these templates run scripts, which locally needs the user's trust
-    tm.loadTemplateOverrides(new IniFile(dir.resolve("ig.ini").toString()), dir.toString());
-    return tm.loadTemplate(name + "#1.0.0", dir.toString(), "x.y", false, false, false);
-  }
-
-  /** a template whose base template declares that its scripts read input/data */
-  private Template childOf(String childConfig, String... childFiles) throws IOException {
-    template("base.t", null, "{" + SCRIPT + ", \"script-inputs\": [\"input/data\"]}", "scripts/ant.xml");
-    template("child.t", "base.t", childConfig, childFiles);
-    return load("child.t");
-  }
-
-  private String inIg(String path) {
-    return dir.resolve(path).toFile().getAbsolutePath();
-  }
-
-  @Test
-  void aChildWithoutScriptsKeepsTheDeclaration() throws IOException {
-    Template t = childOf(null, "includes/fragment.xml");
-    assertNull(t.whyNoPageRebuild());
-    assertEquals(Collections.singletonList(inIg("input/data")), t.getScriptInputs());
-  }
-
-  @Test
-  void aChildThatNamesAScriptAndDeclaresAddsToTheDeclaration() throws IOException {
-    Template t = childOf("{\"script\": \"scripts/child.xml\", \"otherScripts\": [], \"script-inputs\": [\"package-list.json\"]}", "scripts/child.xml");
-    assertNull(t.whyNoPageRebuild());
-    assertEquals(Arrays.asList(inIg("input/data"), inIg("package-list.json")), t.getScriptInputs());
-  }
-
-  @Test
-  void aChildThatNamesAScriptWithoutDeclaringDropsTheDeclaration() throws IOException {
-    assertEquals(UNDECLARED, childOf("{\"script\": \"scripts/child.xml\", \"otherScripts\": []}", "scripts/child.xml").whyNoPageRebuild());
-  }
-
-  @Test
-  void aChildThatNamesTargetsWithoutDeclaringDropsTheDeclaration() throws IOException {
-    assertEquals(UNDECLARED, childOf("{\"targets\": {\"onCheck\": \"onCheck\"}}").whyNoPageRebuild());
-  }
-
-  @Test
-  void aChildThatNamesOtherScriptsWithoutDeclaringDropsTheDeclaration() throws IOException {
-    assertEquals(UNDECLARED, childOf("{\"otherScripts\": [\"scripts/more.xml\"]}").whyNoPageRebuild());
-  }
-
-  @Test
-  void aChildThatOverwritesTheAntScriptDropsTheDeclaration() throws IOException {
-    assertEquals(UNDECLARED, childOf(null, "scripts/ant.xml").whyNoPageRebuild());
-  }
-
-  @Test
-  void anAntScriptIsFoundWithEitherSeparator() {
-    Set<String> antScripts = Collections.singleton("scripts/ant.xml");
-    assertTrue(TemplateManager.isAntScript(antScripts, "scripts\\ant.xml"));
-    assertTrue(TemplateManager.isAntScript(antScripts, "scripts/ant.xml"));
-    assertFalse(TemplateManager.isAntScript(antScripts, "scripts/other.xml"));
-  }
-
-  @Test
-  void aChildThatShipsFilesThatCouldBeScriptsDropsTheDeclaration() throws IOException {
-    assertEquals(UNDECLARED, childOf(null, "scripts/gen.py").whyNoPageRebuild());
-  }
-
-  @Test
-  void aTemplateAfterADropCanDeclareAgain() throws IOException {
-    template("base.t", null, "{" + SCRIPT + ", \"script-inputs\": [\"input/data\"]}", "scripts/ant.xml");
-    template("middle.t", "base.t", "{\"script\": \"scripts/middle.xml\", \"otherScripts\": []}", "scripts/middle.xml");
-    template("child.t", "middle.t", "{\"script-inputs\": [\"package-list.json\"]}");
-    Template t = load("child.t");
-    assertNull(t.whyNoPageRebuild());
-    assertEquals(Collections.singletonList(inIg("package-list.json")), t.getScriptInputs());
-  }
-
-  @Test
-  void theConfigIsAsItWasWhenNoTemplateDeclares() throws IOException {
-    String config = "{" + SCRIPT + "}";
-    template("base.t", null, config, "scripts/ant.xml");
-    template("child.t", "base.t", null, "scripts/ant.xml");
-    assertEquals(UNDECLARED, load("child.t").whyNoPageRebuild());
-    assertEquals(config, new String(Files.readAllBytes(dir.resolve("template/config.json")), StandardCharsets.UTF_8));
-  }
-
   /** the template folders ig.ini names, where they are (relative ones are relative to the IG's folder); none in auto-build mode, which ignores them */
   @Test
   void theOverrideFoldersAreTheFoldersIgIniNames(@TempDir Path other) throws IOException {
@@ -600,6 +578,50 @@ class TemplateManagerTest {
       withOverrides.addAll(tm.getTemplateOverrideFolders(false));
       ManagedFileAccess.setAllowedPaths(withOverrides);
       assertBrokenJson(assertThrows(Exception.class, () -> tm.loadTemplate("my.template#1.0.0", ig, "x.y", false, false, false)));
+    } finally {
+      ManagedFileAccess.setAllowedPaths(Collections.emptyList());
+    }
+  }
+
+  /**
+   * A template the IG names by a folder outside the folders the build is limited to (template = D:\\templates\\x,
+   * ../templates/x, #../templates/x) is like an override: it's read only if the user's settings say
+   * "allow-template-overrides": true, and then the build is allowed to read it. The load gets as far as the (broken)
+   * package.json, so the folder was read
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"absolute", "../template-src", "#../template-src"})
+  void aTemplateFolderOutsideTheIGIsReadOnlyIfTheSettingsAllowIt(String template) throws IOException {
+    write("template-src/package/package.json", "{ not json");
+    write("ig/ig.ini", "[IG]\nig = input/ig.xml\n");
+    String ig = folder("ig");
+    String name = template.equals("absolute") ? folder("template-src") : template;
+    try {
+      ManagedFileAccess.setAllowedPaths(List.of(ig));
+      Exception e = assertThrows(Exception.class, () -> manager().loadTemplate(name, ig, "x.y", false, false, false));
+      assertTrue(e.getMessage().contains("outside the IG's folder"), e.getMessage());
+      assertTrue(e.getMessage().contains("\"allow-template-overrides\": true"), e.getMessage());
+
+      allowOverrides();
+      assertBrokenJson(assertThrows(Exception.class, () -> manager().loadTemplate(name, ig, "x.y", false, false, false)));
+      assertTrue(ManagedFileAccess.inAllowedPaths(folder("template-src")));
+    } finally {
+      ManagedFileAccess.setAllowedPaths(Collections.emptyList());
+    }
+  }
+
+  /** on the ci-build, a template outside the IG's folder isn't read, whatever the settings say */
+  @Test
+  void aTemplateFolderOutsideTheIGIsNeverReadOnTheCiBuild() throws IOException {
+    write("template-src/package/package.json", "{ not json");
+    String ig = folder("ig");
+    Files.createDirectories(dir.resolve("ig"));
+    allowOverrides();
+    try {
+      ManagedFileAccess.setAllowedPaths(List.of(ig));
+      Exception e = assertThrows(Exception.class, () -> manager().loadTemplate(folder("template-src"), ig, "x.y", true, false, false));
+      assertTrue(e.getMessage().contains("the ci-build only uses templates in the IG's own folders"), e.getMessage());
+      assertFalse(ManagedFileAccess.inAllowedPaths(folder("template-src")));
     } finally {
       ManagedFileAccess.setAllowedPaths(Collections.emptyList());
     }

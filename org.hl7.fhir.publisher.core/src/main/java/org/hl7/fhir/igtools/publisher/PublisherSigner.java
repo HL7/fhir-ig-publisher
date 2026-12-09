@@ -12,6 +12,7 @@ import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
+import java.security.interfaces.EdECPrivateKey;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.security.spec.PKCS8EncodedKeySpec;
@@ -52,6 +53,7 @@ import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.JWK;
+import com.nimbusds.jose.jwk.OctetKeyPair;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.util.Base64URL;
 import com.nimbusds.jose.util.X509CertUtils;
@@ -122,6 +124,13 @@ public class PublisherSigner {
 
   private X509Certificate certificate;
   private JWK jwk;
+  // for an Ed25519 key, which is signed with the JDK's own Ed25519 (Nimbus's needs Google Tink)
+  private PrivateKey edPrivateKey;
+  // the IG parameter signatures-agent-who: who the signer is said to be (Signature.who, and for the
+  // R6 method the signing Provenance's agent.who). Absent or 'true': what can be derived from the
+  // certificate; 'false': left as the IG has it; anything else: the agent's who - a reference if it
+  // looks like one (Type/id, a URL or a URN), otherwise a display
+  @Getter @Setter private String agentWho;
   private ValidationOptions validationOptions;
 
   public PublisherSigner(IWorkerContext context, String rootDir, ValidationOptions validationOptions) throws Exception {
@@ -140,6 +149,9 @@ public class PublisherSigner {
     certificate = loadCertificate(pem);
     PrivateKey privateKey = loadPrivateKey(key);
     jwk = createJWK(certificate, privateKey);
+    if (privateKey instanceof EdECPrivateKey) {
+      edPrivateKey = privateKey;
+    }
 
     System.out.println("Signing Certificate: " + jwk.getKeyType()+" key for Subject: " + certificate.getSubjectDN()+" from: " + certificate.getIssuerDN());
   }
@@ -174,7 +186,7 @@ public class PublisherSigner {
     // Create key spec
     PKCS8EncodedKeySpec spec = new PKCS8EncodedKeySpec(keyBytes);
 
-    // Try RSA first, then EC
+    // Try RSA first, then EC, then Ed25519
     try {
       KeyFactory keyFactory = KeyFactory.getInstance("RSA");
       return keyFactory.generatePrivate(spec);
@@ -183,7 +195,12 @@ public class PublisherSigner {
         KeyFactory keyFactory = KeyFactory.getInstance("EC");
         return keyFactory.generatePrivate(spec);
       } catch (Exception e2) {
-        throw new Exception("Unable to load private key as RSA or EC", e2);
+        try {
+          KeyFactory keyFactory = KeyFactory.getInstance("Ed25519");
+          return keyFactory.generatePrivate(spec);
+        } catch (Exception e3) {
+          throw new Exception("Unable to load private key as RSA, EC or Ed25519", e3);
+        }
       }
     }
   }
@@ -196,6 +213,8 @@ public class PublisherSigner {
       return createRSAJWK(certificate, (RSAPrivateKey) privateKey);
     } else if (privateKey instanceof ECPrivateKey) {
       return createECJWK(certificate, (ECPrivateKey) privateKey);
+    } else if (privateKey instanceof EdECPrivateKey) {
+      return createEd25519JWK(certificate);
     } else {
       throw new Exception("Unsupported private key type: " + privateKey.getClass().getName());
     }
@@ -228,6 +247,48 @@ public class PublisherSigner {
         .x509CertChain(Arrays.asList(com.nimbusds.jose.util.Base64.encode(certificate.getEncoded())))
         .keyID(generateKeyId(certificate))
         .build();
+  }
+
+  // the DER prefix of an Ed25519 public key's SubjectPublicKeyInfo (RFC 8410); the 32 bytes of the key follow it
+  private static final byte[] ED25519_SPKI_PREFIX = { 0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00 };
+
+  /**
+   * Create an Ed25519 JWK (the public key only: the private key is used with the JDK directly)
+   */
+  private static OctetKeyPair createEd25519JWK(X509Certificate certificate) throws Exception {
+    byte[] spki = certificate.getPublicKey().getEncoded();
+    if (spki.length != ED25519_SPKI_PREFIX.length + 32 || !Arrays.equals(Arrays.copyOf(spki, ED25519_SPKI_PREFIX.length), ED25519_SPKI_PREFIX)) {
+      throw new Exception("The certificate's public key is not an Ed25519 key");
+    }
+    return new OctetKeyPair.Builder(Curve.Ed25519, Base64URL.encode(Arrays.copyOfRange(spki, ED25519_SPKI_PREFIX.length, spki.length)))
+        .x509CertChain(Arrays.asList(com.nimbusds.jose.util.Base64.encode(certificate.getEncoded())))
+        .keyID(generateKeyId(certificate))
+        .build();
+  }
+
+  /**
+   * The JWS algorithm the key signs with: RS256 for RSA; for EC, the one for the key's curve
+   * (ES256, ES384, ES512); Ed25519 (RFC 9864) for Ed25519
+   */
+  private JWSAlgorithm jwsAlgorithm() throws JOSEException {
+    switch (jwk.getKeyType().toString()) {
+    case "RSA":
+      return JWSAlgorithm.RS256;
+    case "EC":
+      Curve curve = jwk.toECKey().getCurve();
+      if (Curve.P_256.equals(curve)) {
+        return JWSAlgorithm.ES256;
+      } else if (Curve.P_384.equals(curve)) {
+        return JWSAlgorithm.ES384;
+      } else if (Curve.P_521.equals(curve)) {
+        return JWSAlgorithm.ES512;
+      }
+      throw new IllegalArgumentException("Unsupported EC curve: " + curve);
+    case "OKP":
+      return new JWSAlgorithm("Ed25519");
+    default:
+      throw new IllegalArgumentException("Unsupported key type: " + jwk.getKeyType());
+    }
   }
 
   /**
@@ -270,7 +331,23 @@ public class PublisherSigner {
     return Instant.ofEpochMilli(roundedMillis);
   }
 
-  public void signBundleR6(Element bnd, List<Element> entriesToIgnore, Element sig, SignatureType sigType) throws Exception {
+  /**
+   * Sign a Bundle the R6 way: sig is the Signature in a Provenance entry whose target is '#/'. What is
+   * signed is the Bundle without the entries holding signing Provenances - the whole entry, so that
+   * adding a signature doesn't change what the others signed (see https://build.fhir.org/signatures.html)
+   *
+   * @param signatureProvenances the signing Provenances in the Bundle (ElementModelUtilities.findSignatures)
+   */
+  public void signBundleR6(Element bnd, List<Element> signatureProvenances, Element sig, SignatureType sigType) throws Exception {
+    List<Element> entriesToIgnore = new ArrayList<>();
+    for (Element entry : bnd.getChildrenByName("entry")) {
+      Element resource = entry.getNamedChild("resource", false);
+      for (Element p : signatureProvenances) {
+        if (p == resource) {
+          entriesToIgnore.add(entry);
+        }
+      }
+    }
     boolean xml = false;
     String canon = null;
     if (sig.hasChild("targetFormat")) {
@@ -286,20 +363,24 @@ public class PublisherSigner {
     }
     Instant instant = roundToNearestSecond(Instant.now());
     if (xml) {
-      sig.setChildValue("targetFormat", "application/fhir+xml; canonicalization="+canon);
+      sig.setChildValue("targetFormat", "application/fhir+xml; canonicalization=\""+canon+"\"");
     } else {
-      sig.setChildValue("targetFormat", "application/fhir+json; canonicalization="+canon);
+      sig.setChildValue("targetFormat", "application/fhir+json; canonicalization=\""+canon+"\"");
     }
     String when = DateTimeFormatter.ISO_INSTANT.format(instant);
     sig.setChildValue("when", when);
-    Element who = sig.getNamedChild("who");
-    if (who != null) {
-      sig.removeChild(who);
+    setWho(sig);
+    Element provenance = null;
+    for (Element p : signatureProvenances) {
+      if (p.getChildrenByName("signature").contains(sig)) {
+        provenance = p;
+      }
     }
-    who = sig.addElement("who");
-    Element id = who.addElement("identifier");
-    id.setChildValue("system", "http://example.org/certificates");
-    id.setChildValue("value", certificate.getSubjectX500Principal().getName());
+    if (provenance != null && !"false".equals(agentWho)) {
+      // Signature.who agrees with the Provenance's agent.who: the first agent's, or a new agent's
+      Element agent = provenance.hasChild("agent") ? provenance.getChildrenByName("agent").get(0) : provenance.addElement("agent");
+      setWho(agent);
+    }
 
     String purpose = null;
     String purposeDesc = null;
@@ -363,20 +444,13 @@ public class PublisherSigner {
     }
     Instant instant = roundToNearestSecond(Instant.now());
     if (xml) {
-      sig.setChildValue("targetFormat", "application/fhir+xml; canonicalization="+canon);
+      sig.setChildValue("targetFormat", "application/fhir+xml; canonicalization=\""+canon+"\"");
     } else {
-      sig.setChildValue("targetFormat", "application/fhir+json; canonicalization="+canon);      
+      sig.setChildValue("targetFormat", "application/fhir+json; canonicalization=\""+canon+"\"");
     }
     String when = DateTimeFormatter.ISO_INSTANT.format(instant);
     sig.setChildValue("when", when);
-    Element who = sig.getNamedChild("who");
-    if (who != null) {
-      sig.removeChild(who);
-    }
-    who = sig.addElement("who");
-    Element id = who.addElement("identifier");
-    id.setChildValue("system", "http://example.org/certificates");
-    id.setChildValue("value", certificate.getSubjectX500Principal().getName());
+    setWho(sig);
 
     String purpose = null;
     String purposeDesc = null;
@@ -421,6 +495,31 @@ public class PublisherSigner {
     }
   }
 
+  /**
+   * Set an element's who (a Signature's, or a Provenance agent's) as the signatures-agent-who
+   * parameter says: from the certificate (absent, or 'true'); not at all ('false'); or the value
+   * given - a reference when it looks like one (Type/id, a URL or a URN), otherwise a display
+   */
+  private void setWho(Element parent) {
+    if ("false".equals(agentWho)) {
+      return;
+    }
+    Element who = parent.getNamedChild("who");
+    if (who != null) {
+      parent.removeChild(who);
+    }
+    who = parent.addElement("who");
+    if (agentWho == null || "true".equals(agentWho)) {
+      Element id = who.addElement("identifier");
+      id.setChildValue("system", "http://example.org/certificates");
+      id.setChildValue("value", certificate.getSubjectX500Principal().getName());
+    } else if (agentWho.matches("[A-Z][A-Za-z]+/[A-Za-z0-9\\-\\.]{1,64}") || Utilities.isAbsoluteUrl(agentWho)) {
+      who.setChildValue("reference", agentWho);
+    } else {
+      who.setChildValue("display", agentWho);
+    }
+  }
+
   private String removePayload(String jws) {
     String[] parts = jws.split("\\.");
     return parts[0]+".."+parts[2];
@@ -446,7 +545,7 @@ public class PublisherSigner {
 
   public String createJWS(byte[] canon, Object canonMethod, String when, String purpose, String purposeDesc) throws JOSEException, ParseException, CertificateException {
 
-    JWSHeader.Builder builder = new JWSHeader.Builder(jwk.getKeyType().toString().equals("EC") ? JWSAlgorithm.ES256 : JWSAlgorithm.RS256).type(JOSEObjectType.JOSE);
+    JWSHeader.Builder builder = new JWSHeader.Builder(jwsAlgorithm()).type(JOSEObjectType.JOSE);
     builder.keyID(jwk.getKeyID());
     builder.customParam(DigitalSignatureSupport.JWT_HEADER_SIGT, when).customParam("canon", canonMethod);
     if (purpose != null) {
@@ -465,6 +564,10 @@ public class PublisherSigner {
 
     // Create payload from bytes
     Payload payload = new Payload(Base64URL.encode(canon));
+
+    if (edPrivateKey != null) {
+      return signEd25519(header, payload);
+    }
 
     // Create JWS object
     JWSObject jwsObject = new JWSObject(header, payload);
@@ -488,6 +591,19 @@ public class PublisherSigner {
   }
 
 
+  /** An Ed25519 JWS, signed with the JDK's Ed25519 */
+  private String signEd25519(JWSHeader header, Payload payload) throws JOSEException {
+    String signingInput = header.toBase64URL().toString() + "." + payload.toBase64URL().toString();
+    try {
+      java.security.Signature signer = java.security.Signature.getInstance("Ed25519");
+      signer.initSign(edPrivateKey);
+      signer.update(signingInput.getBytes(StandardCharsets.US_ASCII));
+      return signingInput + "." + Base64URL.encode(signer.sign()).toString();
+    } catch (java.security.GeneralSecurityException e) {
+      throw new JOSEException(e.getMessage(), e);
+    }
+  }
+
   private Object makeSrCMS(String purpose, String purposeDesc) {
     List<Object> list = new ArrayList<Object>();
     Map<String, Object> object = new HashMap<>();
@@ -502,6 +618,9 @@ public class PublisherSigner {
   }
 
   public byte[] generateXMLDetachedSignature(byte[] signThis, Instant instant, String canon, String purpose, String purposeDesc) throws Exception {
+    if (edPrivateKey != null) {
+      throw new Exception("XML (pkcs7-signature) signatures with an Ed25519 key are not supported: use a JWS (application/jose) signature, or an RSA or EC key");
+    }
 
     SignedInfo signedInfo = DigitalSignatureSupport.buildSignInfo(certificate, signThis, canon, instant, "signing", purpose, purposeDesc);
 

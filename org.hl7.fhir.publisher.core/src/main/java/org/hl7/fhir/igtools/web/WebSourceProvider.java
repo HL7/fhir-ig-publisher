@@ -125,6 +125,11 @@ public class WebSourceProvider {
     }
   }
 
+  public boolean hasSourceFolder(String path) throws IOException {
+    File sf = new File(Utilities.path(source, path));
+    return sf.exists() && sf.isDirectory();
+  }
+
   public void needOptionalFolder(String path, boolean clear) throws IOException {
     File sf = new File(Utilities.path(source, path));
     if (sf.exists()) {
@@ -151,7 +156,7 @@ public class WebSourceProvider {
     System.out.println("Applying changes to website source at "+source);
     if (existingFiles != null) {
       for (String s : existingFiles) {
-        new File(Utilities.path(s, existingFilesBase, s)).delete();
+        new File(Utilities.path(existingFilesBase, s)).delete();
       }
     }
     FileUtilities.copyDirectory(destination, source, null);

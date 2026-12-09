@@ -144,7 +144,7 @@ public class IPStatementsRenderer {
         // content shown, since the button that had focus is gone (and keyboard users would be sent to the top of the page)
         b.append("<div data-fhir=\"generated\" id=\"ipp_"+key1+"\"> "+
             "<button type=\"button\" style=\"cursor: pointer; border: 1px grey solid; background-color: #fcdcb3; padding: 0 3px; margin: 0; color: black; font: inherit\" "+
-            "onClick=\"var t = document.getElementById('ipp_"+key1+"'); var s = document.getElementById('ipp2_"+key1+"'); if (s.innerHTML != '') { t.innerHTML = s.innerHTML; s.innerHTML = ''; var a = t.querySelector('a, button'); if (a) a.focus(); }\">"+
+            "data-fhir-action=\"show-usage\" data-fhir-target=\"ipp_"+key1+"\" data-fhir-source=\"ipp2_"+key1+"\">"+
             "Show Usage</button></div><div id=\"ipp2_"+key1+"\" style=\"display: none\">");
         b.append("\r\n<ul>\r\n");
         List<SystemUsage> v = usages.get(stmt);
@@ -182,7 +182,7 @@ public class IPStatementsRenderer {
               // as above: a button, and focus to the first newly shown link
               b.append("<span id=\"ips_"+key2+"\">... "+
                   "<button type=\"button\" style=\"cursor: pointer; border: 1px grey solid; background-color: #fcdcb3; padding: 0 3px; margin: 0; color: black; font: inherit\" "+
-                  "onClick=\"var s = document.getElementById('ips_"+key2+"'); s.innerHTML = document.getElementById('ips2_"+key2+"').innerHTML; var a = s.querySelector('a'); if (a) a.focus();\">"+
+                  "data-fhir-action=\"show-more\" data-fhir-target=\"ips_"+key2+"\" data-fhir-source=\"ips2_"+key2+"\">"+
                   "Show "+(links.size()-MAX_LIST_DISPLAY+1)+" more</button></span><span id=\"ips2_"+key2+"\" style=\"display: none\">");
             }
             if (c == links.size() && c != 1) {

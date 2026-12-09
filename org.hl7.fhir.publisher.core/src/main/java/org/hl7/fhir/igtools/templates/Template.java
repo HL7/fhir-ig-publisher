@@ -63,6 +63,7 @@ import org.hl7.fhir.model.extensions.ExtensionDefinitions;
 import org.hl7.fhir.model.extensions.ExtensionUtilities;
 import org.hl7.fhir.services.context.IWorkerContext;
 import org.hl7.fhir.utilities.FileUtilities;
+import org.hl7.fhir.igtools.publisher.PublisherBase;
 import org.hl7.fhir.utilities.Utilities;
 import org.hl7.fhir.utilities.i18n.POObject;
 import org.hl7.fhir.utilities.i18n.POSource;
@@ -89,13 +90,12 @@ public class Template {
   public static final int IG_ANY = 1;
   public static final int IG_NO_RESOURCE = 2;
   private static final boolean USE_R5_IG_FORMAT = false;
-  /** see whyNoPageRebuild() */
-  static final String SCRIPT_INPUTS = "script-inputs";
   
   private NpmPackage pack;
   private JsonObject configuration;
   
   private String templateDir;
+  private String ignoredJekyllConfig;
   private String root;
   private boolean canExecute;
   private String script;
@@ -514,7 +514,7 @@ public class Template {
     antProject.executeTarget(target);
     if (fileNames!=null) {
       String files = antProject.getProperty(target + ".files");
-      if (!files.isEmpty()) {
+      if (files != null && !files.isEmpty()) {
         String [] fileArray = files.split(";");
         for (int i=0;i<fileArray.length;i++) {
           fileNames.add(fileArray[i]);
@@ -709,6 +709,13 @@ public class Template {
   /**
    * Whether the template is trusted to run what it nominates: its ant script, and its pre-process transforms
    */
+  /**
+   * The jekyll configuration file in the template's content that wasn't copied (see beforeGenerateEvent), or null
+   */
+  public String getIgnoredJekyllConfig() {
+    return ignoredJekyllConfig;
+  }
+
   public boolean canExecute() {
     return canExecute;
   }
@@ -738,6 +745,9 @@ public class Template {
               FileUtils.copyDirectory(f, ManagedFileAccess.file(Utilities.path(tempDir, lang, f.getName())));
             }
           }
+        } else if (PublisherBase.isJekyllConfigFile(f.getName())) {
+          // the publisher gives jekyll its own configuration (see PublisherGenerator.runJekyll): the template's isn't used
+          ignoredJekyllConfig = Utilities.path("content", f.getName());
         } else {
           File nf = ManagedFileAccess.file(Utilities.path(tempDir, f.getName()));
           fileList.add(nf.getAbsolutePath());
@@ -773,40 +783,17 @@ public class Template {
   }
 
   /**
-   * Why the template's scripts may read what a watch mode page rebuild changes (see PageRebuild), or null if they
-   * can't. A page rebuild doesn't run the onLoad, onGenerate and onJekyll scripts again, so a template that has scripts
-   * must declare which files and folders of the IG they read, as paths from the IG's folder:
-   * <pre>"script-inputs": ["input/includes/menu.xml", "input/data"]</pre>
-   * (an empty list if they read none). A template that doesn't gets a complete build. The onJekyll script runs on the
-   * temp folder, which has the pages in it, so a template that has one gets a complete build too. (The onCheck script
-   * runs again in a page rebuild)
+   * Why a watch mode page rebuild (see PageRebuild) can't be used with this template, or null if it can. A page rebuild
+   * doesn't run the onLoad and onGenerate scripts again, which is safe because they don't read the page content (only
+   * the IG resource, which a page edit doesn't change, and files a page rebuild doesn't take, see
+   * PageRebuild.pagesFor()). The onJekyll script runs on the temp folder, which has the pages in it, so a template that
+   * has one gets a complete build. (The onCheck script runs again in a page rebuild)
    */
   public String whyNoPageRebuild() {
-    if (script == null) {
-      return null;
-    }
     if (targetOnJekyll != null) {
       return "the template runs a script before Jekyll";
     }
-    if (!declaresScriptInputs()) {
-      return "the template doesn't declare what its scripts read (" + SCRIPT_INPUTS + " in its config.json)";
-    }
     return null;
-  }
-
-  /** The files and folders that the template declares its scripts read (see whyNoPageRebuild()) */
-  public List<String> getScriptInputs() throws IOException {
-    List<String> res = new ArrayList<>();
-    if (declaresScriptInputs()) {
-      for (String s : configuration.getStrings(SCRIPT_INPUTS)) {
-        res.add(Utilities.path(root, s));
-      }
-    }
-    return res;
-  }
-
-  private boolean declaresScriptInputs() {
-    return configuration.has(SCRIPT_INPUTS) && configuration.get(SCRIPT_INPUTS).isJsonArray();
   }
 
   public Map<String, List<ValidationMessage>> onCheckEvent(IWorkerContext context, ImplementationGuide ig) throws IOException, FHIRException {

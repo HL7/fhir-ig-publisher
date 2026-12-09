@@ -195,6 +195,7 @@ public class PublisherFields {
     FilesystemPackageCacheManager pcm;
     TemplateManager templateManager;
     String rootDir;
+    boolean templateJekyllConfigNoted; // the QA has said that the template's _config.yml isn't used (once is enough)
     String templatePck;
     boolean templateLoaded;
     String folderToDelete;
@@ -310,6 +311,7 @@ public class PublisherFields {
     boolean autoLoad = false;
     boolean showReferenceMessages = false;
     boolean noExperimentalContent = false;
+    boolean fhirPathTypesCaseInsensitive = false; // IG parameter fhirpath-types-case-insensitive
     boolean displayWarnings = false;
     List<RelatedIG> relatedIGs = new ArrayList<RelatedIG>();
     long last = System.currentTimeMillis();
@@ -399,6 +401,8 @@ public class PublisherFields {
     @Getter @Setter private boolean languagePack;
     @Getter @Setter private boolean wcagConformant;
     @Getter @Setter private boolean signatureAsR6;
+    // signatures-agent-who: who a signature says signed it (see PublisherSigner.setWho)
+    @Getter @Setter private String signatureAgentWho;
 
     public String packageId() {
         var ig = publishedIg == null ? sourceIg : publishedIg;

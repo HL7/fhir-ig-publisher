@@ -519,13 +519,17 @@ class PageRebuildTest {
     write("input/translations/ru/StructureDefinition-a.po", "msgid \"\"");
   }
 
-  /** a page that comes from a folder that the template pre-processes into _includes, as -intro and -notes do */
+  /**
+   * a page that comes from a folder that the template pre-processes into _includes, as -intro and -notes do; with the
+   * template's page transform, except in includes/
+   */
   private FetchedFile prePage(String loadPath, String content) throws IOException {
     write("input/" + loadPath, content);
     FetchedFile f = new FetchedFile("input/" + loadPath, loadPath);
     f.setPath(dir.resolve("input/" + loadPath).toFile().getCanonicalPath());
     f.setRelativePath("_includes" + java.io.File.separator + new java.io.File(loadPath).getName());
     f.setProcessMode(FetchedFile.PROCESS_NONE);
+    f.setXslt(loadPath.startsWith("includes/") ? null : "<xsl:stylesheet/>".getBytes(StandardCharsets.UTF_8));
     pf.altMap.put("pre-page/" + f.getPath(), f);
     pf.fileList.add(f);
     return f;
@@ -655,39 +659,40 @@ class PageRebuildTest {
     assertTrue(reason.get(0).endsWith("has content that depends on the resources"), reason.get(0));
   }
 
+  /** the template's scripts may read what is in its other pre-processed folders (fhir.base.template reads menu.xml) */
   @Test
-  void notForAPageThatTheTemplatesScriptsRead() throws IOException {
+  void notForAFileInAPreProcessedFolderThatIsntPageContent() throws IOException {
     prePage("includes/menu.xml", "<ul/>");
-    state.setScriptInputs(Collections.singletonList(dir.resolve("input/includes/menu.xml").toString()));
     built();
     List<String> reason = new ArrayList<>();
     assertNull(state.pagesFor(changes(() -> write("input/includes/menu.xml", "<ul><li/></ul>")), reason));
-    assertTrue(reason.get(0).endsWith("menu.xml is read by the template's scripts"), reason.get(0));
-    // the scripts don't read the other pages
+    assertTrue(reason.get(0).endsWith("menu.xml is not in a page folder"), reason.get(0));
     assertEquals(Collections.singletonList(page), state.pagesFor(changes(() -> write("input/pagecontent/index.md", "# Home, edited")), reason));
   }
 
+  /** a folder that is both a path-pages folder and a pre-processed one: the page is the pre-processed file */
   @Test
-  void notForAPageInAFolderThatTheTemplatesScriptsRead() throws IOException {
-    prePage("includes/menu.xml", "<ul/>");
-    state.setScriptInputs(Collections.singletonList(dir.resolve("input/includes").toString()));
+  void aPathPagesFolderThatIsAlsoPreProcessedIsPageContentOnlyWithThePageTransform() throws IOException {
+    FetchedFile other = prePage("pagecontent/other.md", "Other");
+    pf.altMap.put("page/" + other.getPath(), other);
+    FetchedFile menu = prePage("includes/menu.xml", "<ul/>");
+    pf.altMap.put("page/" + menu.getPath(), menu);
     built();
     List<String> reason = new ArrayList<>();
+    assertEquals(Collections.singletonList(other), state.pagesFor(changes(() -> write("input/pagecontent/other.md", "Other, edited")), reason), reason.toString());
     assertNull(state.pagesFor(changes(() -> write("input/includes/menu.xml", "<ul><li/></ul>")), reason));
-    assertTrue(reason.get(0).endsWith("menu.xml is read by the template's scripts"), reason.get(0));
-    assertEquals(Collections.singletonList(page), state.pagesFor(changes(() -> write("input/pagecontent/index.md", "# Home, edited")), reason));
+    assertTrue(reason.get(0).endsWith("menu.xml is not in a page folder"), reason.get(0));
   }
 
   @Test
-  void notForATranslationOfAPageThatTheTemplatesScriptsRead() throws IOException {
+  void notForATranslationOfAFileThatIsntPageContent() throws IOException {
     translated();
     prePage("includes/menu.xml", "<ul/>");
     write("input/translations/ru/includes/menu.xml", "<ul><li>Меню</li></ul>");
-    state.setScriptInputs(Collections.singletonList(dir.resolve("input/includes").toString()));
     built();
     List<String> reason = new ArrayList<>();
     assertNull(state.pagesFor(changes(() -> write("input/translations/ru/includes/menu.xml", "<ul><li>Меню 2</li></ul>")), reason));
-    assertTrue(reason.get(0).endsWith("menu.xml is read by the template's scripts"), reason.get(0));
+    assertTrue(reason.get(0).endsWith("menu.xml is not in a page folder"), reason.get(0));
     assertEquals(Collections.singletonList(page), state.pagesFor(changes(() -> write("input/translations/ru/pagecontent/index.md", "# Главная 2")), reason));
   }
 

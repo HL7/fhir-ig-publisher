@@ -36,6 +36,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.Stack;
@@ -247,7 +248,7 @@ public class HTMLInspector {
   private static final String END_HTML_MARKER = "</p><!--EndReleaseHeader-->";
   public static final String TRACK_PREFIX = "<!--$$";
   public static final String TRACK_SUFFIX = "$$-->";
-  private static final String PLAIN_LANG_INSERTION = "\n<!--PlainLangHeader--><div id=\"plain-lang-box\">Plain Language Summary goes here</div><script src=\"https://hl7.org/fhir/plain-lang.js\"></script><script type=\"application/javascript\" src=\"https://hl7.org/fhir/history-cm.js\"> </script><script>showPlainLanguage('{0}', '{1}', '{2}');</script><!--EndPlainLangHeader-->";
+  private static final String PLAIN_LANG_INSERTION = "\n<!--PlainLangHeader--><div id=\"plain-lang-box\" data-pl-package=\"{0}\" data-pl-version=\"{1}\">Plain Language Summary goes here</div><script src=\"https://hl7.org/fhir/plain-lang.js\"></script><script type=\"application/javascript\" src=\"https://hl7.org/fhir/history-cm.js\"> </script><!--EndPlainLangHeader-->";
 
   private boolean strict;
   @Getter private String rootFolder;
@@ -293,6 +294,8 @@ public class HTMLInspector {
   private List<FetchedFile> sources;
   private IPublisherModule module;
   private boolean isCIBuild;
+  // a build for publication (-publish, or the publication process): as strict about active content as the ci-build
+  private boolean publishing;
   private Map<String, ValidationMessage> jsmsgs = new HashMap<>();
   private Map<String, FragmentUseRecord> fragmentUses = new HashMap<>();
   private List<RelatedIG> relatedIGs;
@@ -323,11 +326,13 @@ public class HTMLInspector {
   @Getter @Setter private ImplementationGuide ig;
   private List<String> langList;
   private RendererFactory rendererFactory;
+  private PageScriptPolicy scriptPolicy;
 
   public HTMLInspector(IWorkerContext context, String rootFolder, List<SpecMapManager> specs, List<LinkedSpecification> linkSpecs, ILoggingService log,
                        String canonical, String packageId, String version, Map<String, List<String>> trackedFragments, List<FetchedFile> sources, IPublisherModule module, boolean isCIBuild,
                        Map<String, PublisherBase.FragmentUseRecord> fragmentUses, List<RelatedIG> relatedIGs, boolean noCIBuildIssues, List<String> langList, RendererFactory rendererFactory) throws IOException {
     this.rootFolder = rootFolder.replace("/", File.separator);
+    this.scriptPolicy = new PageScriptPolicy(this.rootFolder);
     this.specs = specs;
     this.linkSpecs = linkSpecs;
     this.log = log;
@@ -387,6 +392,9 @@ public class HTMLInspector {
     List<String> loadList = new ArrayList<>();
     listFiles(rootFolder, loadList);
     log.logMessage("found "+Integer.toString(loadList.size())+" files");
+    // all of the output, including the folders not otherwise checked
+    checkServerSideFiles();
+    checkExceptionFolders(messages);
 
     checkGoneFiles();
 
@@ -409,6 +417,15 @@ public class HTMLInspector {
     for (FetchedFile f : sources) {
       for (FetchedResource r : f.getResources()) {
         checkNarrativeLinks(f, r, Utilities.path(rootFolder, r.getPath()));
+      }
+    }
+    log.logDebugMessage(ILoggingService.LogCategory.HTML, "Checking Script Data");
+    for (String s : loadList) {
+      if (s.endsWith(File.separator+"artifacts-table-data.js")) {
+        checkArtifactsTableData(s, messages);
+      }
+      if (s.endsWith("-data.js")) {
+        checkDataSetData(s, messages);
       }
     }
     if (accessibilityPanel) {
@@ -461,8 +478,17 @@ public class HTMLInspector {
         if (fragmentUses != null) {
           checkFragmentMarkers(src);
         }
-        XhtmlParser parser = new XhtmlParser().setMustBeWellFormed(strict);
+        // read as a browser reads it: what's checked has to be what runs
+        XhtmlParser parser = new XhtmlParser().setBrowserMode(true).setMustBeWellFormed(strict);
         XhtmlNode x = parser.parse(src, null);
+        // a browser uses the first of a repeated attribute (and so does the parser), but a page that repeats one can show
+        // a checker one value and a browser another: an error, and fatal where the attribute holds a url or a script
+        for (XhtmlParser.DuplicateAttribute da : parser.getDuplicateAttributes()) {
+          boolean active = PageScriptPolicy.isActiveAttribute(da.getAttribute());
+          messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.STRUCTURE, s+" "+da.getLocation(),
+              "The attribute "+da.getAttribute()+" is repeated on <"+da.getElement()+">"+(active ? ": it holds a url or a script, so the page could run something other than what was checked" : ""),
+              active ? IssueSeverity.FATAL : IssueSeverity.ERROR).setMessageId("HTML_DUPLICATE_ATTRIBUTE"));
+        }
         // The parse is lenient so that a page with broken markup still gets link checked, heading
         // checked and so on. But the markup IS broken - IG output is XHTML - so report whatever the
         // parser had to fix up to get here, with the line and column it happened at.
@@ -497,6 +523,20 @@ public class HTMLInspector {
         copyrightParentText = null;
         copyrightUses = 0;
         copyrightUsesAllRenderings = true;
+        // on the ci-build (and for publication) the browser enforces the script rules too: every page starts with the
+        // content security policy, which the template puts there (site.data.fhir.csp)
+        if (activeContentStops() && x.getElement("html") != null && !PageScriptPolicy.hasPolicyFirst(x)) {
+          addScriptMessage(messages, s, null, null, "The page doesn't start with the content security policy: the template must put "
+            + "<meta http-equiv=\"Content-Security-Policy\" content=\"{{site.data.fhir.csp}}\"/> first in <head> (see AUTHOR-RULES.md), and a page the IG provides as it is must have "+PageScriptPolicy.CSP_META+" there");
+        }
+        // before checkLinks, which changes the tree as it walks
+        for (PageScriptPolicy.Violation v : scriptPolicy.check(s, x)) {
+          if (v.isTerminal()) {
+            // no reason for this but an attack: stop now
+            throw new FHIRException("Stopping the build: "+s+"#"+v.getPath()+": "+v.getMessage());
+          }
+          addScriptMessage(messages, s, v.getPath(), null, v.getMessage());
+        }
         boolean changed = checkLinks(lf, s, "", x, null, messages, false, dat, null) != NodeChangeType.NONE || bh.ok() || headingsShifted; // returns true if changed
         // after all the checks, so the panel's own markup is never checked
         if (accessibilityPanel && addAccessibilityPanel(lf, x)) {
@@ -746,7 +786,7 @@ public class HTMLInspector {
     File f = ManagedFileAccess.file(s);
     Boolean hl7State = null;
     XhtmlNode x = null;
-    boolean htmlName = f.getName().endsWith(".html") || f.getName().endsWith(".xhtml") || f.getName().endsWith(".svg");
+    boolean htmlName = OutputFileSecurity.kind(f.getName()) == OutputFileSecurity.FileKind.PAGE;
     boolean lr = false;
     try {
       // files that aren't markup aren't read in full; the parser would give up at the first character
@@ -763,7 +803,7 @@ public class HTMLInspector {
             hl7State = false;
           }
         }
-        x = new XhtmlParser().setMustBeWellFormed(strict).parse(src, null);
+        x = new XhtmlParser().setBrowserMode(true).setMustBeWellFormed(strict).parse(src, null);
         if (x.getElement("html")==null && x.getElement("svg")==null && !htmlName) {
           // We don't want resources being treated as HTML.  We'll check the HTML of the narrative in the page representation
           x = null;
@@ -772,7 +812,9 @@ public class HTMLInspector {
     } catch (FHIRFormatError | IOException e) {
       x = null;
       if (htmlName || !(e.getMessage().startsWith("Unable to Parse HTML - does not start with tag.") || e.getMessage().startsWith("Malformed XHTML"))) {
-        messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.STRUCTURE, s, e.getMessage(), IssueSeverity.ERROR).setLocationLink(makeLocal(f.getAbsolutePath())).setMessageId("HTML_PARSING_FAILED"));
+        // a page that can't be read can't be checked: it could have anything in it, so on the ci-build it stops the build
+        messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.STRUCTURE, s, e.getMessage()+(activeContentStops() ? " (a page that can't be read can't be checked for script)" : ""),
+            activeContentStops() ? IssueSeverity.FATAL : IssueSeverity.ERROR).setLocationLink(makeLocal(f.getAbsolutePath())).setMessageId("HTML_PARSING_FAILED"));
         parseProblems.add(f.getName());
       }
     }
@@ -793,6 +835,8 @@ public class HTMLInspector {
       if (forHL7 & !isRedirect(x)) {
         checkTemplatePoints(x, messages, s);
       }
+    } else if (!htmlName) {
+      checkNonPageFile(f, messages);
     }
 
     // ok, now check for XSS safety:
@@ -836,9 +880,9 @@ public class HTMLInspector {
     if (packageId.startsWith("hl7.") && f.getName().equals("index.html") && isCIBuild) {
       int index = src.indexOf(END_HTML_MARKER) + END_HTML_MARKER.length();
       String pl = PLAIN_LANG_INSERTION;
-      pl = pl.replace("{0}", packageId);
-      pl = pl.replace("{1}", version);
-      pl = pl.replace("{2}", HierarchicalTableGenerator.uuid);
+      // no inline script: fhir-publisher-scripts.js calls showPlainLanguage with these
+      pl = pl.replace("{0}", Utilities.escapeXml(packageId));
+      pl = pl.replace("{1}", Utilities.escapeXml(version));
       src = src.substring(0, index) + pl + src.substring(index);
     }
     FileUtilities.stringToFile(src, f);
@@ -1345,7 +1389,7 @@ public class HTMLInspector {
     if (href == null || !href.contains("#")) {
       return false;
     }
-    String frag = href.substring(href.indexOf('#') + 1).toLowerCase();
+    String frag = Utilities.percentDecode(href.substring(href.indexOf('#') + 1)).toLowerCase(); // #read%20more is "read more"
     String t = text.toLowerCase();
     return frag.equals(t) || frag.endsWith("."+t);
   }
@@ -1405,6 +1449,7 @@ public class HTMLInspector {
       }
       FileUtilities.streamToFile(is, Utilities.path(rootFolder, name));
     }
+    TrustedScripts.addFile(new File(Utilities.path(rootFolder, name)));
   }
 
   /**
@@ -1680,25 +1725,27 @@ public class HTMLInspector {
       x.addText("?html-link?");
       linkCheckTreeChanges++;
     }
-    if ("a".equals(x.getName()) && x.hasAttribute("href")) {
-      changed = checkResolveLink(s, x.getLocation(), path, x.getAttribute("href"), x.allText(), messages, uuid, x, parent);
+    // html element and attribute names aren't case sensitive: <SCRIPT> is a script, HREF is an href
+    String en = x.getName() == null ? null : x.getName().toLowerCase(Locale.ROOT);
+    if ("a".equals(en) && htmlAttr(x, "href") != null) {
+      changed = checkResolveLink(s, x.getLocation(), path, htmlAttr(x, "href"), x.allText(), messages, uuid, x, parent);
     }
-    if ("a".equals(x.getName()) && x.hasAttribute("name")) {
-      dat.seeAnchor(x.getAttribute("name"));
+    if ("a".equals(en) && htmlAttr(x, "name") != null) {
+      dat.seeAnchor(htmlAttr(x, "name"));
     }
     if (x.hasAttribute("id")) {
       dat.seeId(x.getAttribute("id"));
     }
-    if ("img".equals(x.getName()) && x.hasAttribute("src")) {
-      changed = checkResolveImageLink(s, x.getLocation(), path, x.getAttribute("src"), messages, uuid, x) || changed;
+    if ("img".equals(en) && htmlAttr(x, "src") != null) {
+      changed = checkResolveImageLink(s, x.getLocation(), path, htmlAttr(x, "src"), messages, uuid, x) || changed;
     }
-    if ("area".equals(x.getName()) && x.hasAttribute("href")) {
-      changed = checkResolveLink(s, x.getLocation(), path, x.getAttribute("href"), x.getAttribute("coords"), messages, uuid, x, parent) || changed;
+    if ("area".equals(en) && htmlAttr(x, "href") != null) {
+      changed = checkResolveLink(s, x.getLocation(), path, htmlAttr(x, "href"), htmlAttr(x, "coords"), messages, uuid, x, parent) || changed;
     }
-    if ("link".equals(x.getName())) {
-      changed = checkLinkElement(s, x.getLocation(), path, x.getAttribute("href"), messages, uuid) || changed;
+    if ("link".equals(en)) {
+      changed = checkLinkElement(s, x.getLocation(), path, htmlAttr(x, "href"), messages, uuid) || changed;
     }
-    if ("script".equals(x.getName())) {
+    if ("script".equals(en)) {
       checkScriptElement(s, x.getLocation(), path, x, messages);
     }
     String nuid = genID(lf);
@@ -1760,18 +1807,19 @@ public class HTMLInspector {
   }
 
   private void checkScriptElement(String filename, Location loc, String path, XhtmlNode x, List<ValidationMessage> messages) {
-    String src = x.getAttribute("src");
-    if (!Utilities.noString(src) && Utilities.isAbsoluteUrl(src) && !Utilities.existsInList(src,
-            "https://hl7.org/fhir/history-cm.js", "https://hl7.org/fhir/assets-hist/js/jquery.js", "https://hl7.org/fhir/plain-lang.js") && !src.contains("googletagmanager.com")) {
-      messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.INVALID, filename+(loc == null ? "" : " at "+loc.toString()), "The <script> src '"+src+"' is illegal", IssueSeverity.FATAL));
-    } else if (src == null && x.allText() != null && !x.allText().contains(HierarchicalTableGenerator.uuid)) {
+    List<String> srcs = PageScriptPolicy.scriptSources(x); // src, or href / xlink:href for an svg script
+    String bad = srcs.stream().filter(src -> !isAllowedScriptSource(src)).findFirst().orElse(null);
+    if (bad != null) {
+      messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.INVALID, filename+(loc == null ? "" : " at "+loc.toString()), "The <script> src '"+bad+"' is illegal", IssueSeverity.FATAL));
+    } else if (srcs.isEmpty() && runsAsScript(x) && x.allText() != null && !x.allText().isBlank()) {
+      // no inline script runs on an IG page, whoever wrote it: the publisher's own scripts are in fhir-publisher-scripts.js
       String js = x.allText();
       if (jsmsgs.containsKey(js)) {
         ValidationMessage vm = jsmsgs.get(js);
         vm.incCount();
       } else {
         ValidationMessage vm;
-        if (isCIBuild) {
+        if (activeContentStops()) {
           vm = new ValidationMessage(Source.HtmlChecker, IssueType.INVALID, filename+(path == null ? "" : "#"+path+(loc == null ? "" : " at "+loc.toString())), "The <script> tag in the file '"+filename+"' containing the javascript '"+subset(x.allText())+"'... is illegal - put the script in a  .js file in a trusted template (if it is justified and needed)", IssueSeverity.FATAL);
         } else if (forHL7) {
           vm =  new ValidationMessage(Source.HtmlChecker, IssueType.INVALID, filename+(path == null ? "" : "#"+path+(loc == null ? "" : " at "+loc.toString())), "The <script> containing the javascript '"+subset(x.allText())+"'... is illegal and not allowed on the HL7 ci-build - put the script in a  .js file in a trusted template (if it is justified and needed)", IssueSeverity.ERROR);
@@ -1786,6 +1834,290 @@ public class HTMLInspector {
         }
       }
     }
+  }
+
+  /**
+   * Whether a browser runs a script element's content: it does unless its type says it's data (json, json-ld, text).
+   * Anything else - no type, a JavaScript type, a module, and the types that make a browser fetch things (importmap,
+   * speculationrules) - is a script
+   */
+  private boolean runsAsScript(XhtmlNode x) {
+    String type = htmlAttr(x, "type");
+    if (type == null) {
+      return true;
+    }
+    String t = type.toLowerCase(Locale.ROOT).trim();
+    if (t.contains(";")) {
+      t = t.substring(0, t.indexOf(";")).trim();
+    }
+    return !Utilities.existsInList(t, "application/json", "application/ld+json", "text/plain");
+  }
+
+  /**
+   * The value of an attribute, whatever the case of its name (html attribute names aren't case sensitive)
+   */
+  private String htmlAttr(XhtmlNode x, String name) {
+    if (!x.hasAttributes()) {
+      return null;
+    }
+    for (Map.Entry<String, String> e : x.getAttributes().entrySet()) {
+      if (name.equalsIgnoreCase(e.getKey())) {
+        return e.getValue();
+      }
+    }
+    return null;
+  }
+
+  private static final List<String> ALLOWED_SCRIPT_SOURCES = List.of(
+      "https://hl7.org/fhir/history-cm.js", "https://hl7.org/fhir/assets-hist/js/jquery.js", "https://hl7.org/fhir/plain-lang.js");
+
+  /**
+   * Whether a script src is one the IG may load: a file in the IG's own output (a relative reference), or one of
+   * the scripts allowed from elsewhere. It's read as a browser reads it, not as written: leading and trailing spaces
+   * and controls are dropped, tabs and newlines are dropped from anywhere, and the scheme isn't case sensitive - so
+   * " HTTPS://x", "java\tscript:" and "DATA:..." have a scheme, and "//host/x.js" (scheme relative) is on another host
+   */
+  static boolean isAllowedScriptSource(String src) {
+    String u = browserUrl(src);
+    String lu = u.toLowerCase(Locale.ROOT);
+    if (lu.startsWith("//") || lu.startsWith("\\\\") || lu.startsWith("/\\") || lu.startsWith("\\/")) {
+      return false; // another host (browsers read \ as / in http urls)
+    }
+    String scheme = urlScheme(lu);
+    if (scheme == null) {
+      return true; // a relative reference: a file in the IG
+    }
+    if (!Utilities.existsInList(scheme, "http", "https")) {
+      return false; // data:, javascript:, blob:, file: ...
+    }
+    if (ALLOWED_SCRIPT_SOURCES.contains(u)) {
+      return true;
+    }
+    // Google Analytics, and nothing else from Google Tag Manager: only gtag.js with a G- id, which can only send data
+    // to Google. A GTM- container (gtm.js, or gtag.js with a GTM- id) runs whatever custom html and JavaScript its
+    // owner configures, so it would let an IG run any script it likes
+    String rest = u.substring(scheme.length() + 1);
+    while (rest.startsWith("/") || rest.startsWith("\\")) {
+      rest = rest.substring(1);
+    }
+    String authority = rest.split("[/\\\\?#]", 2)[0];
+    String host = authority.toLowerCase(Locale.ROOT);
+    host = host.contains("@") ? host.substring(host.lastIndexOf('@') + 1) : host;
+    host = host.contains(":") ? host.substring(0, host.indexOf(':')) : host;
+    if (!host.equals("www.googletagmanager.com") && !host.equals("googletagmanager.com")) {
+      return false;
+    }
+    return GOOGLE_ANALYTICS_SOURCE.matcher(rest.substring(authority.length())).matches();
+  }
+
+  /** the path and query of the one Google Tag Manager script allowed: gtag.js for a Google Analytics (G-) id */
+  private static final Pattern GOOGLE_ANALYTICS_SOURCE = Pattern.compile("/gtag/js\\?id=G-[A-Z0-9]{1,20}");
+
+  /** a url as a browser reads it: C0 controls and spaces gone from the ends, tabs and newlines gone from anywhere */
+  static String browserUrl(String url) {
+    String u = url.replace("\t", "").replace("\n", "").replace("\r", "");
+    int b = 0;
+    int e = u.length();
+    while (b < e && u.charAt(b) <= ' ') {
+      b++;
+    }
+    while (e > b && u.charAt(e - 1) <= ' ') {
+      e--;
+    }
+    return u.substring(b, e);
+  }
+
+  /** the scheme of a url (lower case), or null if it's relative: letters, digits, + - . before the first : and before any / ? # */
+  static String urlScheme(String lu) {
+    int i = lu.indexOf(':');
+    if (i < 1 || !Character.isLetter(lu.charAt(0)) || lu.charAt(0) > 'z') {
+      return null;
+    }
+    for (int j = 1; j < i; j++) {
+      char c = lu.charAt(j);
+      if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.')) {
+        return null;
+      }
+    }
+    return lu.substring(0, i);
+  }
+
+  /**
+   * The artifacts table (fhir2.base.template) is built in the browser from html in artifacts-table-data.js,
+   * so that html gets the same checks as a page (see PageScriptPolicy.checkArtifactsTableData)
+   */
+  private void checkArtifactsTableData(String filename, List<ValidationMessage> messages) throws IOException {
+    reportDataViolations(filename, scriptPolicy.checkArtifactsTableData(filename, FileUtilities.fileToString(filename)), messages);
+  }
+
+  /**
+   * A dataset's resources (NAME-data.js, from ClientSideIndexBuilder), whose narratives datasets.js puts into
+   * the page (see PageScriptPolicy.checkDataSetData)
+   */
+  private void checkDataSetData(String filename, List<ValidationMessage> messages) throws IOException {
+    String src = FileUtilities.fileToString(filename);
+    if (src.startsWith("const DATA_SET = ")) {
+      reportDataViolations(filename, scriptPolicy.checkDataSetData(filename, src), messages);
+    }
+  }
+
+  private void reportDataViolations(String filename, List<PageScriptPolicy.Violation> violations, List<ValidationMessage> messages) {
+    for (PageScriptPolicy.Violation v : violations) {
+      if (v.isTerminal()) {
+        throw new FHIRException("Stopping the build: "+filename+"#"+v.getPath()+": "+v.getMessage());
+      }
+      addScriptMessage(messages, filename, v.getPath(), null, v.getMessage());
+    }
+  }
+
+  /**
+   * Files a web server runs (.php, .asp etc.) or reads as its configuration (web.config, .htaccess etc.). The publication
+   * process writes some of these itself, after the build; an IG never may, in any build. Checked over the whole output,
+   * including the folders that aren't otherwise checked
+   */
+  private void checkServerSideFiles() throws IOException {
+    List<String> found = new ArrayList<>();
+    findServerSideFiles(ManagedFileAccess.file(rootFolder), found);
+    if (!found.isEmpty()) {
+      throw new FHIRException("Stopping the build: the output contains "+found.size()+" "+Utilities.pluralize("file", found.size())
+        +" that a web server would run, or read as its configuration, which an IG may never have: "
+        +String.join(", ", found.subList(0, Math.min(10, found.size())))+(found.size() > 10 ? " (and more)" : ""));
+    }
+  }
+
+  private void findServerSideFiles(File dir, List<String> found) {
+    File[] files = dir.listFiles();
+    if (files == null) {
+      return;
+    }
+    for (File f : files) {
+      if (OutputFileSecurity.isServerSideFile(f.getName())) {
+        found.add(f.getAbsolutePath().substring(rootFolder.length()));
+      } else if (f.isDirectory()) {
+        findServerSideFiles(f, found);
+      }
+    }
+  }
+
+  /**
+   * A file that isn't a page (see OutputFileSecurity): an XML file is checked for what a browser would run if it opened
+   * it, and a file a server may send without a type is checked for content a browser would read as html
+   */
+  private void checkNonPageFile(File f, List<ValidationMessage> messages) throws IOException {
+    if (OutputFileSecurity.isCompressedSvg(f.getName())) {
+      reportActiveContent(messages, f.getAbsolutePath(), List.of(new PageScriptPolicy.Violation(null,
+        "Compressed svg (.svgz) isn't allowed: a server may send it as svg, and a browser would run any script in it, but it can't be checked. Use .svg")), "SVGZ_NOT_ALLOWED");
+      return;
+    }
+    OutputFileSecurity.FileKind kind = OutputFileSecurity.kind(f.getName());
+    if (kind == OutputFileSecurity.FileKind.XML) {
+      reportActiveContent(messages, f.getAbsolutePath(), OutputFileSecurity.checkXml(f, scriptPolicy), "XML_ACTIVE_CONTENT");
+    } else if (kind == OutputFileSecurity.FileKind.UNKNOWN) {
+      String sniffed = OutputFileSecurity.sniff(f);
+      if ("xml".equals(sniffed)) {
+        reportActiveContent(messages, f.getAbsolutePath(), OutputFileSecurity.checkXml(f, scriptPolicy), "XML_ACTIVE_CONTENT");
+      } else if ("html".equals(sniffed)) {
+        reportActiveContent(messages, f.getAbsolutePath(), List.of(new PageScriptPolicy.Violation(null,
+          "This file starts with '<', and its extension doesn't give it a type, so a browser may read it as html (and run any script in it). Give it an .html extension (so it's checked as a page), or a .txt one")), "FILE_MAY_BE_HTML");
+      }
+    }
+  }
+
+  /**
+   * The folders that are left out of the page checks (comparisons with previous versions): the publisher generates
+   * what's in them, but an IG could put files there too, so they still get the checks for active content
+   */
+  private void checkExceptionFolders(List<ValidationMessage> messages) throws IOException {
+    for (String e : exceptions) {
+      File d = ManagedFileAccess.file(e);
+      if (d.isDirectory()) {
+        checkExceptionFolder(d, messages);
+      }
+    }
+  }
+
+  private void checkExceptionFolder(File dir, List<ValidationMessage> messages) throws IOException {
+    File[] files = dir.listFiles();
+    if (files == null) {
+      return;
+    }
+    for (File f : files) {
+      if (f.isDirectory()) {
+        checkExceptionFolder(f, messages);
+      } else if (OutputFileSecurity.kind(f.getName()) == OutputFileSecurity.FileKind.PAGE) {
+        XhtmlNode x;
+        try {
+          String src = FileUtilities.fileToString(f);
+          x = new XhtmlParser().setBrowserMode(true).setMustBeWellFormed(false).parse(src, null);
+          if (activeContentStops() && x.getElement("html") != null && !PageScriptPolicy.hasPolicyFirst(x)) {
+            // the publisher's own pages (comparisons): it puts the content security policy in them itself
+            FileUtilities.stringToFile(PageScriptPolicy.insertPolicy(src), f);
+          }
+        } catch (Exception ex) {
+          reportActiveContent(messages, f.getAbsolutePath(), List.of(new PageScriptPolicy.Violation(null, "The page can't be checked for script: "+ex.getMessage())), "HTML_PARSING_FAILED");
+          continue;
+        }
+        reportActiveContent(messages, f.getAbsolutePath(), scriptPolicy.check(f.getAbsolutePath(), x), "HTML_SCRIPT_NOT_ALLOWED");
+        if (hasInlineScript(x)) {
+          reportActiveContent(messages, f.getAbsolutePath(), List.of(new PageScriptPolicy.Violation(null, "The page has an inline <script>, which is never allowed")), "HTML_SCRIPT_NOT_ALLOWED");
+        }
+      } else {
+        checkNonPageFile(f, messages);
+      }
+    }
+  }
+
+  private boolean hasInlineScript(XhtmlNode x) {
+    if (x.getNodeType() == NodeType.Element && "script".equalsIgnoreCase(x.getName()) && PageScriptPolicy.scriptSources(x).isEmpty() && runsAsScript(x) && x.allText() != null && !x.allText().isBlank()) {
+      return true;
+    }
+    if (x.hasChildren()) {
+      for (XhtmlNode c : x.getChildNodes()) {
+        if (hasInlineScript(c)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Active content in a file that isn't a page (XML, a file that may be read as html, a folder left out of the page
+   * checks): the ci-build and builds for publication stop (a terminal violation stops any build); other builds get a warning
+   */
+  private void reportActiveContent(List<ValidationMessage> messages, String filename, List<PageScriptPolicy.Violation> violations, String id) {
+    for (PageScriptPolicy.Violation v : violations) {
+      if (v.isTerminal()) {
+        throw new FHIRException("Stopping the build: "+filename+(v.getPath() == null ? "" : "#"+v.getPath())+": "+v.getMessage());
+      }
+      if (activeContentStops() || !noCIBuildIssues) {
+        messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.INVALID, filename+(v.getPath() == null ? "" : "#"+v.getPath()),
+          v.getMessage()+(activeContentStops() ? "" : " (this is not allowed on the ci-build)"), activeContentStops() ? IssueSeverity.FATAL : IssueSeverity.WARNING).setMessageId(id));
+      }
+    }
+  }
+
+  /**
+   * Script on a page that the IG isn't allowed to have (see PageScriptPolicy): the same as an inline script that
+   * isn't the publisher's own - fatal on the ci-build, an error in an HL7 IG, otherwise a warning
+   */
+  private void addScriptMessage(List<ValidationMessage> messages, String filename, String path, Location loc, String text) {
+    String where = filename+(path == null ? "" : "#"+path+(loc == null ? "" : " at "+loc.toString()));
+    IssueSeverity sev;
+    String suffix;
+    if (activeContentStops()) {
+      sev = IssueSeverity.FATAL;
+      suffix = "";
+    } else if (forHL7) {
+      sev = IssueSeverity.ERROR;
+      suffix = " (this is not allowed on the HL7 ci-build)";
+    } else if (noCIBuildIssues) {
+      return;
+    } else {
+      sev = IssueSeverity.WARNING;
+      suffix = " (this is not allowed on the HL7 ci-build)";
+    }
+    messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.INVALID, where, text+suffix, sev).setMessageId("HTML_SCRIPT_NOT_ALLOWED"));
   }
 
   private String subset(String src) {
@@ -1811,10 +2143,10 @@ public class HTMLInspector {
         ref = ref.substring(0, q) + (h >= 0 ? ref.substring(h) : "");
       }
     }
-    String rref;
-    try {
-      rref = Utilities.URLDecode(ref);
-    } catch (Exception e) {
+    // what the link points to, as a browser works it out: percent-decoded (not as form data: + is +). A % that isn't
+    // followed by two hex digits makes it an invalid link, though
+    String rref = hasMalformedPercent(ref) ? null : Utilities.percentDecode(ref);
+    if (rref == null) {
       messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.NOTFOUND, fn+(path == null ? "" : "#"+path+(loc == null ? "" : " at "+loc.toString())),
               "The link '"+ref+"' for \""+text.replaceAll("[\\s\\n]+", " ").trim()+"\" contains invalid characters (around %)", IssueSeverity.ERROR).setLocationLink(uuid == null ? null : fn+"#"+uuid).setMessageId("HTML_LINK_CHECK_FAILED"));
       return false;
@@ -2032,7 +2364,8 @@ public class HTMLInspector {
           else if (f.isLangRedirect) {
             String fn = filename.replace(rootFolder, rootFolder+"/"+csHandler.getPrimaryLang());
             return checkTarget(fn, ref, rref, tgtList, bh, x, parent);
-          } else if (f.targets.contains(name)) {
+          } else if (f.targets.contains(name) || f.targets.contains(rawFragment(ref))) {
+            // a browser looks for the fragment as written, and then percent-decoded (name is decoded)
             return true;
           } else {
             // only needed for the message about the link that can't be resolved
@@ -2054,6 +2387,24 @@ public class HTMLInspector {
       return true;
     }
     return false;
+  }
+
+  /** a % that isn't followed by two hex digits: not a valid URL */
+  private static boolean hasMalformedPercent(String ref) {
+    if (ref == null) {
+      return true;
+    }
+    for (int i = ref.indexOf('%'); i >= 0; i = ref.indexOf('%', i + 1)) {
+      if (i + 2 >= ref.length() || Character.digit(ref.charAt(i + 1), 16) < 0 || Character.digit(ref.charAt(i + 2), 16) < 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** the fragment of a link as written (not decoded), or null if it has none */
+  private static String rawFragment(String ref) {
+    return ref.contains("#") ? ref.substring(ref.indexOf('#') + 1) : null;
   }
 
   private void addExternalReference(ExternalReferenceType type, String ref, XhtmlNode x, String source) {
@@ -2169,13 +2520,15 @@ public class HTMLInspector {
     if (ref.startsWith("./")) {
       ref = ref.substring(2);
     }
+    // the file the src names: percent-decoded, as a browser decodes it (generated srcs are escaped: a%20b.png is "a b.png")
+    String dref = hasMalformedPercent(ref) ? ref : Utilities.percentDecode(ref);
     if (!resolved) {
-      String rootRef = rootRelativeRef(filename, ref);
-      resolved = rootRef != null ? manual.contains(rootRef) : manual.contains(ref);
+      String rootRef = rootRelativeRef(filename, dref);
+      resolved = rootRef != null ? manual.contains(rootRef) : manual.contains(dref);
     }
     if (!resolved && specs != null){
       for (SpecMapManager spec : specs) {
-        resolved = resolved || (spec.getBase() != null && spec.hasImage(ref));
+        resolved = resolved || (spec.getBase() != null && (spec.hasImage(ref) || spec.hasImage(dref)));
       }
     }
     if (!resolved) {
@@ -2196,7 +2549,7 @@ public class HTMLInspector {
       } else if (!ref.contains("#") ) {
         try {
           String path = filename == null ? rootFolder : FileUtilities.getDirectoryForFile(filename);
-          String page = PathBuilder.getPathBuilder().withRequiredTarget(rootFolder).buildPath(path, ref.replace("/", File.separator));
+          String page = PathBuilder.getPathBuilder().withRequiredTarget(rootFolder).buildPath(path, dref.replace("/", File.separator));
           LoadedFile f = cache.get(page);
           resolved = f != null;
         } catch (Exception e) {
@@ -2262,6 +2615,15 @@ public class HTMLInspector {
 
   public boolean getPublishBoxOK() {
     return parseProblems.isEmpty();
+  }
+
+  public void setPublishing(boolean publishing) {
+    this.publishing = publishing;
+  }
+
+  /** whether active content that isn't allowed stops the build: the ci-build, and builds for publication */
+  private boolean activeContentStops() {
+    return isCIBuild || publishing;
   }
 
   public Set<String> getExceptions() {
