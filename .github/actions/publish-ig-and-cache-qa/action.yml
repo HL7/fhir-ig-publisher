@@ -93,6 +93,13 @@ runs:
           echo "IG_REPO=https://github.com/${{ github.repository }}" >> $GITHUB_ENV
         fi
       shell: bash
+    - name: Create the system package cache
+      # in ci-build mode the publisher uses the system package cache (/var/lib/.fhir/packages), as the ci-build server
+      # has it. The runner's user can't create it, and the publisher fails when the cache folder isn't there
+      run: |
+        sudo mkdir -p /var/lib/.fhir/packages
+        sudo chown -R "$(id -u):$(id -g)" /var/lib/.fhir
+      shell: bash
     - name: Run Publisher
       id: run-publisher
       # -auto-ig-build: built as the ci-build builds it (build.fhir.org), so the QA shows what IGs get there, including
