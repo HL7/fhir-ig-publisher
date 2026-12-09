@@ -46,8 +46,8 @@ class TrustedTemplatesTest {
 
   @Test
   void aTemplateWithNoRecordedRepositoryIsBuiltFromNowhere() {
-    assertTrue(TrustedTemplates.isTrusted("ch.fhir.ig.template"));
-    assertFalse(TrustedTemplates.isBuiltFrom("ch.fhir.ig.template", "https://github.com/hl7ch/ig-template"));
+    assertTrue(TrustedTemplates.isTrusted("hl7.au.fhir.template"));
+    assertFalse(TrustedTemplates.isBuiltFrom("hl7.au.fhir.template", "https://github.com/hl7ch/ig-template"));
   }
 
   @Test

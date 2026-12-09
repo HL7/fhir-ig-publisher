@@ -17,19 +17,23 @@ public class PublishBoxStatementGenerator {
    * @param version
    * @param root
    * @param canonical
+   * Everything from the package list is escaped: the fragment goes into every page of the published IG (and its past
+   * versions) after the html checks have run
+   *
    * @return
    */
   public static String genFragment(PackageList ig, PackageListEntry version, PackageListEntry root, String canonical, boolean currentPublication, boolean isCore) {
     String p1, p2, p3; 
+    String ecanonical = e(canonical);
     if ("withdrawn".equals(version.status())) {
-      p1 = ig.title()+" Withdrawal notice (v"+version.version()+": "+state(ig, version)+").";
+      p1 = e(ig.title())+" Withdrawal notice (v"+e(version.version())+": "+state(ig, version)+").";
       p2 = "";
-      p3 = " For a full list of versions prior to withdrawal, see the <a data-no-external=\"true\" href=\""+canonical+"/history.html\">Directory of published versions</a>";
+      p3 = " For a full list of versions prior to withdrawal, see the <a data-no-external=\"true\" href=\""+ecanonical+"/history.html\">Directory of published versions</a>";
       return "This page is the "+p1+" "+p3;
     } else {
-      p1 = ig.title()+" (v"+version.version()+": "+state(ig, version)+")";
+      p1 = e(ig.title())+" (v"+e(version.version())+": "+state(ig, version)+")";
       if (!isCore) {
-        p1 = p1 + (version.fhirVersion() != null ? (isCDA(canonical) ? " generated with " : " based on ")+"<a data-no-external=\"true\" href=\"http://hl7.org/fhir/"+getPath(version.fhirVersion())+"\">FHIR (HL7® FHIR® Standard) "+fhirRef(version.fhirVersion())+"</a>" : "")+". ";
+        p1 = p1 + (version.fhirVersion() != null ? (isCDA(canonical) ? " generated with " : " based on ")+"<a data-no-external=\"true\" href=\"http://hl7.org/fhir/"+e(getPath(version.fhirVersion()))+"\">FHIR (HL7® FHIR® Standard) "+e(fhirRef(version.fhirVersion()))+"</a>" : "")+". ";
       } else {
         p1 = p1 + ". ";      
       }
@@ -39,18 +43,18 @@ public class PublishBoxStatementGenerator {
       } else if (version == root) {
         p2 = "This is the current published version"+(currentPublication ? "" : " in its permanent home (it will always be available at this URL)");
       } else if ("withdrawn".equals(root.status())){
-        p2 = "This specification was withdrawn after the publication of this version: see <a data-no-external=\"true\" href=\""+(root.path().startsWith(canonical) ? canonical : root.path())+"{{fn}}\">Withdrawal Notice</a>";
+        p2 = "This specification was withdrawn after the publication of this version: see <a data-no-external=\"true\" href=\""+e(root.path().startsWith(canonical) ? canonical : root.path())+"{{fn}}\">Withdrawal Notice</a>";
       } else if (VersionUtilities.compareVersions(root.version(), version.version()) > 0) {
-        p2 = "The current version which supersedes this version is <a data-no-external=\"true\" href=\""+(root.path().startsWith(canonical) ? canonical : root.path())+"{{fn}}\">"+root.version()+"</a>";
+        p2 = "The current version which supersedes this version is <a data-no-external=\"true\" href=\""+e(root.path().startsWith(canonical) ? canonical : root.path())+"{{fn}}\">"+e(root.version())+"</a>";
       } else {
-        p2 = "This version is a pre-release. The current official version is <a data-no-external=\"true\" href=\""+(root.path().startsWith(canonical) ? canonical : root.path())+"{{fn}}\">"+root.version()+"</a>";
+        p2 = "This version is a pre-release. The current official version is <a data-no-external=\"true\" href=\""+e(root.path().startsWith(canonical) ? canonical : root.path())+"{{fn}}\">"+e(root.version())+"</a>";
       }
       if (canonical.equals("http://hl7.org/fhir")) {
-        p3 = " For a full list of available versions, see the <a data-no-external=\"true\" href=\""+canonical+"/directory.html\">Directory of published versions</a>";
+        p3 = " For a full list of available versions, see the <a data-no-external=\"true\" href=\""+ecanonical+"/directory.html\">Directory of published versions</a>";
       } else if (root != null && "withdrawn".equals(root.status())) {
-        p3 = " For a full list of versions prior to withdrawal, see the <a data-no-external=\"true\" href=\""+canonical+"/history.html\">Directory of published versions</a>";
+        p3 = " For a full list of versions prior to withdrawal, see the <a data-no-external=\"true\" href=\""+ecanonical+"/history.html\">Directory of published versions</a>";
       } else {
-        p3 = " For a full list of available versions, see the <a data-no-external=\"true\" href=\""+canonical+"/history.html\">Directory of published versions</a>";
+        p3 = " For a full list of available versions, see the <a data-no-external=\"true\" href=\""+ecanonical+"/history.html\">Directory of published versions</a>";
       }
       return "This page is part of the "+p1+p2+". "+p3;
     }
@@ -160,11 +164,16 @@ public class PublishBoxStatementGenerator {
   }
 
   private static String decorate(String sequence) {
+    sequence = e(sequence); // escaped before the links go in
     sequence = sequence.replace("Normative", "<a data-no-external=\"true\" href=\"https://confluence.hl7.org/display/HL7/HL7+Balloting\" title=\"Normative Standard\">Normative</a>");
     if (sequence.contains("DSTU"))
       return sequence.replace("DSTU", "<a data-no-external=\"true\" href=\"https://confluence.hl7.org/display/HL7/HL7+Balloting\" title=\"Draft Standard for Trial-Use\">DSTU</a>");
     else
       return sequence.replace("STU", "<a data-no-external=\"true\" href=\"https://confluence.hl7.org/display/HL7/HL7+Balloting\" title=\"Standard for Trial-Use\">STU</a>");
+  }
+
+  private static String e(String s) {
+    return s == null ? null : Utilities.escapeXml(s);
   }
 
   private static String ballotCount(PackageList ig, String sequence, PackageListEntry version) {
