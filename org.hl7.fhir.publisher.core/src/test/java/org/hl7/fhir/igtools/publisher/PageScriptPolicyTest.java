@@ -149,11 +149,22 @@ class PageScriptPolicyTest {
   void scriptFiles() throws IOException {
     Assertions.assertEquals(List.of(), check("page.html", "<script src=\"assets/js/trusted.js?v=2\"></script>", ""));
     Assertions.assertEquals(List.of(), check("sub/page.html", "<SCRIPT SRC=\"../assets/js/trusted.js\"></SCRIPT>", ""));
-    Assertions.assertEquals(List.of(), check("page.html", "<script src=\"/assets/js/trusted.js\"></script>", ""));
     Assertions.assertEquals(1, check("page.html", "<script src=\"assets/js/ig-own.js\"></script>", "").size());
     Assertions.assertEquals(1, check("page.html", "<Script src=\" assets/js/ig-own.js \"></Script>", "").size());
     Assertions.assertEquals(1, check("page.html", "<script src=\"../../etc/x.js\"></script>", "").size());
     Assertions.assertEquals(List.of(), check("page.html", "<script src=\"assets/js/missing.js\"></script>", "")); // the link checks report it
+  }
+
+  @Test
+  void scriptFilesTheBrowserResolvesDifferently() throws IOException {
+    // on the server the IG is under a path (build.fhir.org/ig/org/repo/): a src from the site root, or one the browser
+    // percent-decodes, isn't the file the check would read, so it's refused even when that file is the trusted one
+    List<String> res = check("page.html", "<script src=\"/assets/js/trusted.js\"></script>", "");
+    Assertions.assertEquals(1, res.size(), res.toString());
+    Assertions.assertTrue(res.get(0).contains("starts with '/'"), res.toString());
+    res = check("page.html", "<script src=\"assets/js/trusted%2ejs\"></script>", "");
+    Assertions.assertEquals(1, res.size(), res.toString());
+    Assertions.assertTrue(res.get(0).contains("percent-encoded"), res.toString());
   }
 
   @Test
