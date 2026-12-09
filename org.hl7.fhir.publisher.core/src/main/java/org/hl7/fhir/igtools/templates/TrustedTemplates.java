@@ -26,6 +26,7 @@ public class TrustedTemplates {
     // TEMPLATES.put("fhir.base.template", "HL7/ig-template-base"); // no longer trusted: GG decision, 19-11-2026
     // TEMPLATES.put("fhir.base.template.a", null); // this was a transient template that is no longer supported
     TEMPLATES.put("fhir2.base.template", "HL7/ig-template-base2"); // Lloyd
+    TEMPLATES.put("fhir.experimental.template", "HL7/ig-template-experimental");
     TEMPLATES.put("hl7.base.template", "HL7/ig-template-hl7"); // Lloyd
     TEMPLATES.put("hl7.fhir.template", "HL7/ig-template-fhir"); // Lloyd
     TEMPLATES.put("hl7.au.base.template", "hl7au/hl7.au.base.template"); // Brett
