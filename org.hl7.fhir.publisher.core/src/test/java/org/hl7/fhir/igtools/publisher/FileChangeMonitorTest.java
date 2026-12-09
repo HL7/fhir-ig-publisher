@@ -157,7 +157,6 @@ class FileChangeMonitorTest {
   }
 
   @Test
-  @DisabledOnOs(OS.WINDOWS)
   void aFolderMadeWhileMonitoringIsWatched() throws Exception {
     monitor.startMonitoring();
     Path images = dir.resolve("input/images/new");
@@ -331,8 +330,6 @@ class FileChangeMonitorTest {
   }
 
   @Test
-  // fails intermittently on the Windows pipeline: the folder made again isn't watched - not yet understood
-  @DisabledOnOs(OS.WINDOWS)
   void aWatchedFolderThatIsDeletedAndMadeAgainStraightAwayIsWatched() throws Exception {
     monitor.startMonitoring();
     // e.g. SUSHI clearing its output
