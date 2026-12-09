@@ -794,7 +794,7 @@ public class HTMLInspector {
       hl7State = null;
       lr = false;
     }
-    LoadedFile lf = new LoadedFile(s, getPath(s, base), f.lastModified(), iteration, hl7State, findExemptionComment(x) || Utilities.existsInList(f.getName(), "searchform.html"), x != null);
+    LoadedFile lf = new LoadedFile(s, getPath(s, base), f.lastModified(), iteration, hl7State, Utilities.existsInList(f.getName(), "searchform.html"), x != null);
     lf.isLangRedirect = lr;
     cache.put(s, lf);
     if (x != null && x.getElement("svg") != null) {
@@ -803,9 +803,6 @@ public class HTMLInspector {
     if (x != null) {
       checkHtmlStructure(s, x, messages);
       listTargets(x, lf.getTargets());
-      if (forHL7 & !isRedirect(x)) {
-        checkTemplatePoints(x, messages, s);
-      }
     } else if (!htmlName) {
       checkNonPageFile(f, messages);
     }
@@ -944,55 +941,6 @@ public class HTMLInspector {
   private String getPath(String s, String base) {
     String t = s.substring(base.length()+1);
     return t.replace("\\", "/");
-  }
-
-  private boolean isRedirect(XhtmlNode x) {
-    return !hasHTTPRedirect(x);
-  }
-
-  private boolean hasHTTPRedirect(XhtmlNode x) {
-    if ("meta".equals(x.getName()) && x.hasAttribute("http-equiv"))
-      return true;
-    for (XhtmlNode c : x.getChildNodes())
-      if (hasHTTPRedirect(c))
-        return true;
-    return false;
-  }
-
-  private void checkTemplatePoints(XhtmlNode x, List<ValidationMessage> messages, String s) {
-    // look for a footer: a div tag with igtool=footer on it
-    XhtmlNode footer = findFooterDiv(x);
-    if (footer == null && !findExemptionComment(x))
-      messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.STRUCTURE, s, "The html must include a div with an attribute igtool=\"footer\" that marks the footer in the template", IssueSeverity.ERROR));
-    else {
-      // look in the footer for: .. nothing yet...
-    }
-  }
-
-  private boolean findExemptionComment(XhtmlNode x) {
-    if (x == null) {
-      return false;
-    }
-    for (XhtmlNode c : x.getChildNodes()) {
-      if (c.getNodeType() == NodeType.Comment && x.getContent() != null && x.getContent().trim().equals("frameset content")) {
-        return true;
-      }
-      if (c.getNodeType() == NodeType.Comment && x.getContent() != null && x.getContent().trim().equals("no-publish-box-ok")) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private XhtmlNode findFooterDiv(XhtmlNode x) {
-    if (x.getNodeType() == NodeType.Element && "footer".equals(x.getAttribute("igtool")))
-      return x;
-    for (XhtmlNode c : x.getChildNodes()) {
-      XhtmlNode n = findFooterDiv(c);
-      if (n != null)
-        return n;
-    }
-    return null;
   }
 
   private boolean findStatusBarComment(XhtmlNode x) {
@@ -1467,7 +1415,7 @@ public class HTMLInspector {
     return true;
   }
 
-  /** a redirect page (meta http-equiv=refresh) - note that hasHTTPRedirect is true for any meta http-equiv, including Content-Type */
+  /** a redirect page (meta http-equiv=refresh) */
   private boolean hasMetaRefresh(XhtmlNode x) {
     if ("meta".equals(x.getName()) && "refresh".equalsIgnoreCase(x.getAttribute("http-equiv"))) {
       return true;

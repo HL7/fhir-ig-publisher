@@ -84,19 +84,60 @@ runs:
       with:
         path: ig-publisher.jar
         key: ig-publisher-${{ inputs.ref }}-${{ github.run_id }}
+    - name: Set the repository the IG is built from
+      # what the ci-build passes as -repo: the page links and the trusted template source check use it
+      run: |
+        if [ "${{ inputs.source-type }}" = "github" ]; then
+          echo "IG_REPO=https://github.com/${{ inputs.ig }}" >> $GITHUB_ENV
+        else
+          echo "IG_REPO=https://github.com/${{ github.repository }}" >> $GITHUB_ENV
+        fi
+      shell: bash
     - name: Run Publisher
       id: run-publisher
-      # -trust-template all: the IGs in the delta run with whatever template they name, trusted or not, so that the
-      # QA shows what changed rather than stopping at the template check. Older publishers ignore the parameter
-      run: java -Xmx${{ inputs.memory }} -jar ig-publisher.jar -ig ${{ env.TARGET_DIRECTORY }} -trust-template all
+      # -auto-ig-build: built as the ci-build builds it (build.fhir.org), so the QA shows what IGs get there, including
+      # the checks that only the ci-build makes and the ones that stop it
+      run: |
+        set -o pipefail
+        java -Xmx${{ inputs.memory }} -jar ig-publisher.jar -ig ${{ env.TARGET_DIRECTORY }} -auto-ig-build -repo "$IG_REPO" 2>&1 | tee ${{ github.workspace }}/publisher.log
       shell: bash
       continue-on-error: true
-    - name: Generate empty QA on failure
+    - name: Generate QA from the failure
+      # the reason the build stopped is what's compared, so a build that stops shows in the delta as a change only when
+      # it stops for a different reason (or only for one of the versions). The ref and the run aren't in the file:
+      # they would make every pair of failed builds differ
       if: steps.run-publisher.outcome != 'success'
       run: |
         mkdir -p ${{ env.TARGET_DIRECTORY }}/output
-        echo "IG Publish step failed. Check for warnings in https://github.com/HL7/fhir-ig-publisher/actions/runs/${{ github.run_id }} for ${{ inputs.ig }} and IG Publisher ${{ inputs.ref }}" > ${{ env.TARGET_DIRECTORY }}/output/qa.compare.txt
-        echo "::warning::IG Publish step failed."
+        
+        LOG_FILE="${{ github.workspace }}/publisher.log"
+
+        # Lines that indicate the publisher failed
+        FAILURE_PATTERN='Publishing Content Failed: |Exception in thread "main" '
+
+        # Stats stamp the publisher appends to lines, e.g. " (12:03 / 4.5GB, 80%)"
+        STATS_SUFFIX_REGEX='[[:space:]]+\([^()]* / [^()]*, [^()]*\)[[:space:]]*$'
+
+        last_failure_line()        { grep -E "$FAILURE_PATTERN" "$LOG_FILE" | tail -n 1; }
+        strip_stats_suffix()       { sed -E "s#${STATS_SUFFIX_REGEX}##"; }
+        trim_trailing_whitespace() { sed -E 's/[[:space:]]+$//'; }
+
+        STOP=$(last_failure_line | strip_stats_suffix | trim_trailing_whitespace || true)
+
+        if [ -z "$STOP" ]; then
+          STOP="no reason in the log (the publisher may have run out of memory or time)"
+        fi
+
+        echo "IG Publish step failed: $STOP" > "${{ env.TARGET_DIRECTORY }}/output/qa.compare.txt"
+
+        # Escape the value for use in a GitHub workflow command.
+        # The '%' replacement must come first so the escapes added below aren't double-escaped.
+        ESCAPED_STOP=${STOP//'%'/'%25'}
+        ESCAPED_STOP=${ESCAPED_STOP//$'\r'/'%0D'}
+        ESCAPED_STOP=${ESCAPED_STOP//$'\n'/'%0A'}
+
+        echo "::warning::IG Publish step failed for ${{ inputs.ig }} with IG Publisher ${{ inputs.ref }}: $ESCAPED_STOP"
+
       shell: bash
     - name: Move QA to project root
       run: mv ${{ env.TARGET_DIRECTORY }}/output/qa.compare.txt ${{ github.workspace }}/qa.compare.${{ inputs.ref }}.txt
