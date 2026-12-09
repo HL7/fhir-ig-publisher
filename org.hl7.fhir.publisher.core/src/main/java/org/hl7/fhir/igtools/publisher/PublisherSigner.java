@@ -32,6 +32,7 @@ import org.hl7.fhir.services.context.IWorkerContext;
 import org.hl7.fhir.standalone.context.SimpleWorkerContext;
 import org.hl7.fhir.services.elementmodel.Element;
 import org.hl7.fhir.services.elementmodel.Manager;
+import org.hl7.fhir.model.core.DateTimeType;
 import org.hl7.fhir.model.utilities.formats.FhirFormat;
 import org.hl7.fhir.services.elementmodel.ParserBase;
 import org.hl7.fhir.model.utilities.formats.OutputStyle;
@@ -68,55 +69,24 @@ public class PublisherSigner {
   // private key will be used that overrrides this one
 
   private static final String DEF_X509_CERT = "-----BEGIN CERTIFICATE-----\n"
-      + "MIIDozCCAoqgAwIBAgIBADANBgkqhkiG9w0BAQ0FADBrMQswCQYDVQQGEwJ1czER\n"
-      + "MA8GA1UECAwITWlzc291cmkxDDAKBgNVBAoMA0hMNzEQMA4GA1UEAwwHaGw3Lm9y\n"
-      + "ZzESMBAGA1UEBwwJQW5uIEFyYm9yMRUwEwYDVQQLDAxJRyBQdWJsaXNoZXIwHhcN\n"
-      + "MjUwNjE5MDIzMDMzWhcNMjYwNjIwMDIzMDMzWjBrMQswCQYDVQQGEwJ1czERMA8G\n"
-      + "A1UECAwITWlzc291cmkxDDAKBgNVBAoMA0hMNzEQMA4GA1UEAwwHaGw3Lm9yZzES\n"
-      + "MBAGA1UEBwwJQW5uIEFyYm9yMRUwEwYDVQQLDAxJRyBQdWJsaXNoZXIwggEjMA0G\n"
-      + "CSqGSIb3DQEBAQUAA4IBEAAwggELAoIBAgC9Us8v0UyOy+XWLRff29GHQa9axqtD\n"
-      + "ao7azsWnF2/ABdg1g6dOF/0ZkrhLdqJISj8MlSP5VLou67iZIH0RxRMfSA0e/fi9\n"
-      + "DE8QSzpIOlueeH2M8Q2VesKp3hIkp+xCaGPbc4L0kZVkE6EW+TUR7QTs1NkaxtwY\n"
-      + "vW87gKzn6BL0Yx/5mu1UFWcJ/XtLHkiagtIbSiEXSdsjxviObJM2SaV3taCaayGK\n"
-      + "VFpU6rPLD/VRart6ZP1CJQ2zlIskEEOnnUKEUuwcFpL7t5FXiHVOX0hZ5fsuGYt8\n"
-      + "EuLwa7giEQvf/PaQbTrTVMOdKH/EGVJI81MfNgzEbrA/CvcG/lgG3DM+JwIDAQAB\n"
-      + "o1AwTjAdBgNVHQ4EFgQUqBKo2iQ0R5r5GiNlh2sNCzEq9QIwHwYDVR0jBBgwFoAU\n"
-      + "qBKo2iQ0R5r5GiNlh2sNCzEq9QIwDAYDVR0TBAUwAwEB/zANBgkqhkiG9w0BAQ0F\n"
-      + "AAOCAQIAi8FVsqZJ4Ofiigjgp4+CeHDx6LJRuq6YoiNerxJ4l+ET4Bb7j8E/DDeE\n"
-      + "febEQvwPrhlOyFOfyoszaBnF8Ep/Hk7Oj6cpLhoAHjeV3GUy+3xg3NB3DuE7Jhnx\n"
-      + "99kwfRL9tOXJ5+Ll1AIhyT0JID8J6/99Q5VmwSCUeRfnhnnigZlwS4VhAoanhrqz\n"
-      + "wXvpOco+HyhL0y3mmbBH/eKU+H5P+L2IFiSFL6XAL4PM3pYI/zj+NyhAXZZZwllR\n"
-      + "joIKflGOO8HUc5iJiTHhYo0iKS1lPxCHoKyA+aVEaVE/goqBwoe3V9mxHAz4Uq8e\n"
-      + "/aQ0OfciFmj55s6mx5eUdy5lQqfoekE=\n"
+      + "MIICODCCAd6gAwIBAgIUdHPCVUXJdfWEUg5ZBshVGSnxIl0wCgYIKoZIzj0EAwIw\n"
+      + "azELMAkGA1UEBhMCdXMxETAPBgNVBAgMCE1pY2hpZ2FuMQwwCgYDVQQKDANITDcx\n"
+      + "EDAOBgNVBAMMB2hsNy5vcmcxEjAQBgNVBAcMCUFubiBBcmJvcjEVMBMGA1UECwwM\n"
+      + "SUcgUHVibGlzaGVyMB4XDTI2MTIwOTA2MDAwOFoXDTQ2MTIwOTA2MDAwOFowazEL\n"
+      + "MAkGA1UEBhMCdXMxETAPBgNVBAgMCE1pY2hpZ2FuMQwwCgYDVQQKDANITDcxEDAO\n"
+      + "BgNVBAMMB2hsNy5vcmcxEjAQBgNVBAcMCUFubiBBcmJvcjEVMBMGA1UECwwMSUcg\n"
+      + "UHVibGlzaGVyMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4Wih7Vo2fWxrM38F\n"
+      + "1BtZYxVOA0/UtD4Y/sEV0eQwAgn5CpJOigakwQShb2qsB0gzhCe/nUawx9hwWHyY\n"
+      + "A2/JKKNgMF4wHQYDVR0OBBYEFGIdHlJyrneUGaSoH9KeAfx7/PA1MB8GA1UdIwQY\n"
+      + "MBaAFGIdHlJyrneUGaSoH9KeAfx7/PA1MAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/\n"
+      + "BAQDAgbAMAoGCCqGSM49BAMCA0gAMEUCICUO3ed5t4/CBxN6kd6Gil37ett24ar6\n"
+      + "OQMEa71W3MxkAiEAjh0nvMn0BjRE+UAwGyjOihsCE+qxBb6jfPJAcD0G2s4=\n"
       + "-----END CERTIFICATE-----";
 
   private static final String DEF_X509_KEY = "-----BEGIN PRIVATE KEY-----\n"
-      + "MIIEwQIBADANBgkqhkiG9w0BAQEFAASCBKswggSnAgEAAoIBAgC9Us8v0UyOy+XW\n"
-      + "LRff29GHQa9axqtDao7azsWnF2/ABdg1g6dOF/0ZkrhLdqJISj8MlSP5VLou67iZ\n"
-      + "IH0RxRMfSA0e/fi9DE8QSzpIOlueeH2M8Q2VesKp3hIkp+xCaGPbc4L0kZVkE6EW\n"
-      + "+TUR7QTs1NkaxtwYvW87gKzn6BL0Yx/5mu1UFWcJ/XtLHkiagtIbSiEXSdsjxviO\n"
-      + "bJM2SaV3taCaayGKVFpU6rPLD/VRart6ZP1CJQ2zlIskEEOnnUKEUuwcFpL7t5FX\n"
-      + "iHVOX0hZ5fsuGYt8EuLwa7giEQvf/PaQbTrTVMOdKH/EGVJI81MfNgzEbrA/CvcG\n"
-      + "/lgG3DM+JwIDAQABAoIBAQ3lKAOwbtgEKwg/IwNxFL3CmmYlMqiuB3ITvvn2hGMp\n"
-      + "iqbS1NKsfA0GcbRILrzzhhEcWRmRmGCdOF00vzkwp6iiFyRxK3JkluDxRIPMlLDa\n"
-      + "0wwnHQIdkm/5NoeuM27kTn/qyG++x6Iitq4C+FwqczQWoyCN+9VtAd7yIL6cj9eT\n"
-      + "9N2qPIH4dAHfbp0gN1yTqTJi/IoIk2nAFs/6CBzjDS8jbr5qdEtX/VRVhVvb4p0k\n"
-      + "ICle9wQ6VMCUM9tEJaPea7NqieJ+z7fFVKGMthFnIKqJ9VHpjpcRHgjH/6HqAvvM\n"
-      + "pnRnWH3pIk9AXJSZ5s5dM4W4pLEXy3OX1Eizud7HSzdRAoGBDgmZRLl3hIJZXAO7\n"
-      + "PN+wTT+J1qg3NcIXJcJvescMLTewWymkpfDISbhHlZYVtqPlkaz6pw3mpaRQRd/k\n"
-      + "IY4gDmNwaxgmJ5LpGk6TGu2emkKr+95Cj2HaiYTRaOz3UVlpnTYvm7UTcNkfzXXe\n"
-      + "mVXyfzJtl8SapVFaZpV5v2QobGfrAoGBDXyrANX2PD7c1NgbmGhhKs2wzpWL6o2s\n"
-      + "0CHYQsAuxsvbO1YZr1e/wuPNtlmHQllIa5y1yRnhUkvjs62Ne2fvjGFFbbGew9WJ\n"
-      + "kuBwGrfCziX9OYtLumSIw1ahodA1rQRpty5KImeCWXOGoTkgrMzlQ7/avlqZk1El\n"
-      + "xED6gbkZpQ+1AoGBAIb/yQMmqEW1Ua2aNRk6KEzAwt2i5VQbRoHdakFcBb7X0zTn\n"
-      + "SIyZGZvgpI/01N2nXCehavEsvwBDO7zDdzc9oQy/Rmar2ES+mQxmnlZa5PSoPVgG\n"
-      + "LBjC+vOQYl60k8vGGe/VLgZJaq3dcfyBlkUSTRD56P+rx5YczUnEPxpmIlxtAoGB\n"
-      + "DMvdX+SiRZULZ7NHs3pNvxP8DnYbk8cqUSvbibHYb+wZrRnLMu+Z1SrZEoutZwlZ\n"
-      + "Sikc3Zp9i9zPRbqEQ7NguJvOCP7++SYQ6teh5ee2oGuw8Dk297nNfTEkGGh5lRhb\n"
-      + "yV7VHgGBzqdq9GtEkk+xs29D91n03q6em69fP1fFejQFAoGBB/k1UBOMCjo+iNPH\n"
-      + "bI+OzUqOy5NL7nd+SqB9FG53VE+w1b8XfCW3Cuf0Vm52AFudtXuAt5aEsezAJsfV\n"
-      + "2XZfr+txSIgRbbFWQ39VccOFjckVzD2egXnFdL5Ac2s9JkAJZHqWU8pppJTVEuPF\n"
-      + "KrYFFnz13zUOg9B7zxatELWn9rNV\n"
+      + "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgHdTw3reiDp3BwHIJ\n"
+      + "ExLXf7tgD4uZ/ONh3F4mq+AzPEShRANCAAThaKHtWjZ9bGszfwXUG1ljFU4DT9S0\n"
+      + "Phj+wRXR5DACCfkKkk6KBqTBBKFvaqwHSDOEJ7+dRrDH2HBYfJgDb8ko\n"
       + "-----END PRIVATE KEY-----";
 
 
@@ -376,6 +346,10 @@ public class PublisherSigner {
         provenance = p;
       }
     }
+    if (provenance != null) {
+      // the time in the signature (sigT) agrees with the Provenance's own: the signing happens now
+      provenance.setChildValue("occurredDateTime", new DateTimeType(when));
+    }
     if (provenance != null && !"false".equals(agentWho)) {
       // Signature.who agrees with the Provenance's agent.who: the first agent's, or a new agent's
       Element agent = provenance.hasChild("agent") ? provenance.getChildrenByName("agent").get(0) : provenance.addElement("agent");
@@ -408,10 +382,11 @@ public class PublisherSigner {
     ByteArrayOutputStream ba = new ByteArrayOutputStream();
     ParserBase p = Manager.makeParser(context, xml ? FhirFormat.XML : FhirFormat.JSON);
 
+    // an R4/R5 Bundle.signature is part of the document, and is signed: #document leaves out only Bundle.id and Bundle.meta
     if (canon.endsWith("#document")) {
-      p.setCanonicalFilter("Bundle.id", "Bundle.meta", "Bundle.signature");
+      p.setCanonicalFilter("Bundle.id", "Bundle.meta");
     } else {
-      p.setCanonicalFilter("Bundle.signature");
+      p.setCanonicalFilter();
     }
     p.getElementsToIgnore().clear();
     p.getElementsToIgnore().addAll(entriesToIgnore);
