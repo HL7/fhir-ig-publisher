@@ -26,13 +26,14 @@ public class TrustedTemplates {
     // TEMPLATES.put("fhir.base.template", "HL7/ig-template-base"); // no longer trusted: GG decision, 19-11-2026
     // TEMPLATES.put("fhir.base.template.a", null); // this was a transient template that is no longer supported
     TEMPLATES.put("fhir2.base.template", "HL7/ig-template-base2"); // Lloyd
+    TEMPLATES.put("fhir.experimental.template", "HL7/ig-template-experimental");
     TEMPLATES.put("hl7.base.template", "HL7/ig-template-hl7"); // Lloyd
     TEMPLATES.put("hl7.fhir.template", "HL7/ig-template-fhir"); // Lloyd
     TEMPLATES.put("hl7.au.base.template", "hl7au/hl7.au.base.template"); // Brett
     TEMPLATES.put("hl7.au.fhir.template", "hl7au/hl7.au.fhir.template"); // Brett
     TEMPLATES.put("hl7.au.sparked.template", "hl7au/hl7.au.sparked.template"); // Brett
     TEMPLATES.put("hl7.utg.template", "HL7/ig-template-utg"); // Marc Duteau
-// no claimants   TEMPLATES.put("hl7.be.fhir.template", "hl7-be/hl7.be.fhir.template");
+    TEMPLATES.put("hl7.be.fhir.template", "hl7-be/hl7.be.fhir.template"); // Jose
     TEMPLATES.put("hl7.cda.template", "HL7/ig-template-cda"); // Lloyd
     TEMPLATES.put("hl7.davinci.template", "HL7/ig-template-davinci"); // Lloyd
     TEMPLATES.put("hl7.sdc.template", "HL7/ig-template-sdc"); // Lloyd
@@ -46,7 +47,7 @@ public class TrustedTemplates {
 // no claimants       TEMPLATES.put("ans.cda.fr.template", null);
 //    TEMPLATES.put("hl7.v2plus.template", null);
     TEMPLATES.put("openehr.fhir.template", "FHIR/openehr.fhir.template");
-// no claimants       TEMPLATES.put("ch.fhir.ig.template", null);
+    TEMPLATES.put("ch.fhir.ig.template", "hl7ch/ig-template"); // Oliver Egger
   }
 
   public static boolean isTrusted(String packageId) {

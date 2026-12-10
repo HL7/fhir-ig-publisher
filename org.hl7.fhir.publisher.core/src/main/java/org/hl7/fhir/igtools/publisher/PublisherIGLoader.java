@@ -762,6 +762,18 @@ public class PublisherIGLoader extends PublisherBase {
         case "allow-extensible-warnings":
           allowExtensibleWarnings = p.getValue().equals("true");
           break;
+        case "fhirpath-types-case-insensitive":
+          // FHIRPath type names in is, as and ofType match FHIR types whatever their case (String is FHIR.string).
+          // For IGs whose invariants were written for engines that did that: other FHIRPath engines don't
+          pf.fhirPathTypesCaseInsensitive = "true".equals(p.getValue());
+          if (pf.fhirPathTypesCaseInsensitive) {
+            pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.BUSINESSRULE,
+                "ImplementationGuide.definition.parameter[fhirpath-types-case-insensitive]",
+                "FHIRPath type names in is, as and ofType are case insensitive in this IG (fhirpath-types-case-insensitive). This is strongly discouraged: "
+                + "other FHIRPath engines don't do this, so the invariants should use the right type names (FHIR.string, not String)",
+                ValidationMessage.IssueSeverity.WARNING));
+          }
+          break;
         case "version-comparison":
           if (pf.comparisonVersions == null) {
             pf.comparisonVersions = new ArrayList<>();
@@ -842,11 +854,11 @@ public class PublisherIGLoader extends PublisherBase {
           break;
         case "i18n-default-lang":
           pf.hasTranslations = true;
-          pf.defaultTranslationLang = p.getValue();
+          pf.defaultTranslationLang = checkTranslationLang(pc, p.getValue());
           break;
         case "i18n-lang":
           pf.hasTranslations = true;
-          pf.translationLangs.add(p.getValue());
+          pf.translationLangs.add(checkTranslationLang(pc, p.getValue()));
           break;
         case "translation-supplements":
         case "translation-sources":
@@ -997,6 +1009,11 @@ public class PublisherIGLoader extends PublisherBase {
           if (VersionUtilities.isR6Plus(pf.version) && !pf.isSignatureAsR6()) {
             throw new Error("Cannot set signatures-using-r6-method to false with version "+pf.version);
           }
+          break;
+        case "signatures-agent-who":
+          // true: the signer's who is derived from the certificate; false: left as the IG has it;
+          // anything else: the agent's who (a reference if it looks like one, otherwise a display)
+          pf.setSignatureAgentWho(p.getValue());
           break;
         default:
           if (pc.startsWith("wantGen-")) {
@@ -1180,6 +1197,11 @@ public class PublisherIGLoader extends PublisherBase {
         pf.txLog = null;
       } else {
         log("Connect to Terminology Server at "+ settings.getTxServer()+(settings.getEcosystem() == null ? " (no ecosystem)" : " (ecosystem: "+settings.getEcosystem()+")"));
+        // an IG that may send code systems the server supports itself (igs-with-special-codesystems.json) sends it a token
+        String specialCodeSystems = SpecialCodeSystemsAccess.apply(pf.sourceIg != null || pf.publishedIg != null ? pf.packageId() : pf.npmName, settings.getTxServer());
+        if (specialCodeSystems != null) {
+          log(specialCodeSystems);
+        }
         pf.context.connectToTSServer(txClientFactory(), settings.getTxServer(), "fhir/publisher", pf.txLog, settings.getEcosystem());
       }
     } else {
@@ -1273,6 +1295,7 @@ public class PublisherIGLoader extends PublisherBase {
       }
     }
 
+    TrustedScripts.setJekyllSource(pf.tempDir);
     pf.inspector = new HTMLInspector(pf.context, pf.outputDir, pf.specMaps, pf.linkSpecMaps, this, pf.igpkp.getCanonical(), pf.packageId(), pf.sourceIg.getVersion(),
             pf.trackedFragments, pf.fileList, pf.module,
             settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD || settings.getMode() == PublisherUtils.IGBuildMode.WEBSERVER, settings.isTrackFragments() ? pf.fragmentUses : null,
@@ -1286,6 +1309,9 @@ public class PublisherIGLoader extends PublisherBase {
     pf.inspector.getManual().add("qa-tx.html");
     pf.inspector.getManual().add("qa-ipreview.html");
     pf.inspector.setExemptHtmlPatterns(pf.getExemptHtmlPatterns());
+    // a build for publication is as strict about active content as the ci-build, unless the publisher's own policy
+    // says otherwise (-publish-allow-active-content)
+    pf.inspector.setPublishing((settings.isPublishing() || settings.isPublicationProcess()) && !settings.isPublishAllowActiveContent());
     pf.inspector.setPageHeadingLevel(pf.pageHeadingLevel);
     pf.inspector.setAccessibilityChecks(pf.accessibilityChecks);
     // the in-page accessibility check panel is for authors looking at their own local build: never on the
@@ -1393,6 +1419,7 @@ public class PublisherIGLoader extends PublisherBase {
     pf.validator.setShowMessagesFromReferences(pf.showReferenceMessages);
     pf.validator.getExtensionDomains().addAll(extensionDomains);
     pf.validator.setNoExperimentalContent(pf.noExperimentalContent);
+    pf.validator.setFhirPathTypesCaseInsensitive(pf.fhirPathTypesCaseInsensitive);
     pf.validator.getExtensionDomains().add(ExtensionDefinitions.EXT_PRIVATE_BASE);
     pf.validationFetcher = new ValidationServices(pf.context, pf.igpkp, pf.sourceIg, pf.fileList, pf.npmList, pf.bundleReferencesResolve, pf.specMaps, pf.linkSpecMaps, pf.module, allLangs());
     pf.validator.setFetcher(pf.validationFetcher);
@@ -1722,12 +1749,35 @@ public class PublisherIGLoader extends PublisherBase {
   }
 
 
+  /**
+   * phrases that have been changed in the validator messages. Suppressed messages that
+   * use the old phrasing are updated (and the file saved) when it's loaded, so that
+   * they continue to match. Pairs are old, new
+   */
+  private static final String[][] SUPPRESSED_MESSAGE_CORRECTIONS = {
+    { "was not found in the value set", "is not in the value set" },
+    { "(the validator", "(note that the validator" },
+  };
+
+  private String correctSuppressedMessages(String s) {
+    for (String[] c : SUPPRESSED_MESSAGE_CORRECTIONS) {
+      s = s.replace(c[0], c[1]);
+    }
+    return s;
+  }
+
   private void loadSuppressedMessages(String messageFile, String path) throws Exception {
     File f = ManagedFileAccess.file(messageFile);
     if (!f.exists()) {
       this.pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.NOTFOUND, path, "Supressed messages file not found", ValidationMessage.IssueSeverity.ERROR));
     } else {
       String s = FileUtilities.fileToString(messageFile);
+      String fixed = correctSuppressedMessages(s);
+      if (!fixed.equals(s)) {
+        FileUtilities.stringToFile(fixed, messageFile);
+        log("Updated suppressed messages in "+messageFile+" to match changed validator message wording");
+        s = fixed;
+      }
       if (s.toLowerCase().startsWith("== suppressed messages ==")) {
         String[] lines = s.split("\\r?\\n");
         String reason = null;
@@ -2277,7 +2327,7 @@ public class PublisherIGLoader extends PublisherBase {
   private void confineFileAccess(String root, List<String> linksOut) throws IOException {
     List<String> paths = confinedPaths(settings.getMode(), root, linksOut, pf.pcm == null ? null : pf.pcm.getFolder(), settings.getPackageCacheFolder(),
         settings.getPackagesFolder(), settings.getSourceDir(), settings.getDestDir(), FhirSettings.getFilePath());
-    ManagedFileAccess.setAllowedPaths(paths);
+    ManagedFileAccess.setAllowedPaths(withCanonicalNames(paths));
     if (paths != null) {
       log("File access limited to the folders: "+String.join(", ", ManagedFileAccess.getAllowedPaths()));
     }
@@ -2296,8 +2346,40 @@ public class PublisherIGLoader extends PublisherBase {
     if (folders.isEmpty()) {
       return;
     }
-    ManagedFileAccess.addAllowedPaths(folders);
+    ManagedFileAccess.addAllowedPaths(withCanonicalNames(folders));
     log("File access also allowed to the template folders in ig.ini: "+String.join(", ", folders));
+  }
+
+  /**
+   * The folders, and each one also by the name File.getCanonicalPath() gives it, where that's different. On Windows with
+   * Java 24+, a folder on a mapped drive (K:\ig) is canonically its share (\\server\share\ig), and the publisher lists
+   * files by their canonical path (SimpleFetcher), so they were refused as outside the allowed folders. It's the same
+   * folder under the name the file system gives it, so nothing more is allowed.
+   * <p>
+   * Core 7.0.11 does this in ManagedFileAccess itself (and drops the duplicates); this is for the core releases before it
+   *
+   * @return null if folders is null (file access isn't limited)
+   */
+  static List<String> withCanonicalNames(List<String> folders) {
+    if (folders == null) {
+      return null;
+    }
+    List<String> res = new ArrayList<>(folders);
+    for (String folder : folders) {
+      try {
+        File f = ManagedFileAccess.file(folder);
+        if (f.isDirectory()) {
+          String canonical = f.getCanonicalPath();
+          // where the canonical name is the real path (as for a symbolic link), ManagedFileAccess has it already
+          if (!res.contains(canonical) && !canonical.equals(f.toPath().toRealPath().toString())) {
+            res.add(canonical);
+          }
+        }
+      } catch (IOException | SecurityException e) {
+        // the folder is allowed by its own name, as before
+      }
+    }
+    return res;
   }
 
   /**
@@ -4707,7 +4789,49 @@ public class PublisherIGLoader extends PublisherBase {
     return changed;
   }
 
+  /**
+   * The languages of a multi-language IG (i18n-default-lang, i18n-lang) name folders in the output, and the language
+   * redirect pages send the browser to them (lang-redirects.js): so a language is only a language, and optionally a
+   * region - 'en', 'fr-CA', 'es-419' - and nothing else
+   */
+  private String checkTranslationLang(String param, String value) {
+    if (!isLanguageAndRegion(value)) {
+      throw new FHIRException("The IG parameter "+param+" is '"+value+"', which isn't a language, or a language and region (such as 'en', 'fr-CA' or 'es-419')");
+    }
+    return value;
+  }
+
+  /** 2 or 3 letters, then optionally '-' and a region: 2 letters or 3 digits */
+  static boolean isLanguageAndRegion(String value) {
+    if (value == null) {
+      return false;
+    }
+    int dash = value.indexOf('-');
+    String lang = dash < 0 ? value : value.substring(0, dash);
+    if (lang.length() < 2 || lang.length() > 3 || !allAscii(lang, true)) {
+      return false;
+    }
+    if (dash < 0) {
+      return true;
+    }
+    String region = value.substring(dash + 1);
+    return (region.length() == 2 && allAscii(region, true)) || (region.length() == 3 && allAscii(region, false));
+  }
+
+  private static boolean allAscii(String s, boolean letters) {
+    for (char c : s.toCharArray()) {
+      boolean ok = letters ? (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') : c >= '0' && c <= '9';
+      if (!ok) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private boolean loadPage(FetchedFile file) {
+    if (isIgnoredJekyllConfig(file)) {
+      return false;
+    }
     if (pf.resourceFileNames.contains(file.getPath())) {
       // the file has already been loaded as a resource, because this folder is both a path-resource folder and a
       // path-pages folder. If we loaded it as a page as well, it would be in pf.fileList twice, and the page copy

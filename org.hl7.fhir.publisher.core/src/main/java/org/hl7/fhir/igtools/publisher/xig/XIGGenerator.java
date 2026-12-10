@@ -260,6 +260,7 @@ public class XIGGenerator {
     pv.setCache(cache);
     pv.setOldVersions(false);
     pv.setCorePackages(true);
+    pv.setAllowDuplicateNames(true);
     XIGDatabaseBuilder gather = new XIGDatabaseBuilder(target, step == 1 || step == 0, new SimpleDateFormat("dd MMM yyyy", new Locale("en", "US")).format(Calendar.getInstance().getTime()));
     pv.setProcessor(gather);
 

@@ -47,6 +47,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 import org.hl7.fhir.igtools.publisher.PublisherUtils;
+import org.hl7.fhir.igtools.publisher.TrustedScripts;
 import org.hl7.fhir.exceptions.FHIRException;
 import org.hl7.fhir.utilities.FileUtilities;
 import org.hl7.fhir.utilities.IniFile;
@@ -440,6 +441,18 @@ public class TemplateManager {
     
     List<String> files = new ArrayList<>();
     npm.unPackWithAppend(templateDir, files);
+    // the scripts (.js) of a trusted template may be loaded by the pages; locally, every template is trusted (as for
+    // running its scripts, above). On the ci-build, a template is only trusted as a trusted id, published, from the
+    // package cache: an untrusted (child) template that replaces a trusted template's script doesn't get it trusted
+    String templateId = template.contains("#") ? template.substring(0, template.indexOf("#")) : template;
+    boolean trustScripts = !autoMode || (override == null && templateId.equals(npm.name()) && TrustedTemplates.isTrusted(npm.name()) && isTrustableVersion(template));
+    if (trustScripts) {
+      for (String f : files) {
+        if (f.endsWith(".js")) {
+          TrustedScripts.addFile(new File(f));
+        }
+      }
+    }
     JsonObject config = null;
     if (npm.hasFile(Utilities.path("package", "$root"), "config.json")) {
       // we found a config file
