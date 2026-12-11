@@ -4552,8 +4552,10 @@ public class PublisherIGLoader extends PublisherBase {
     supplement.setVersion(res.getVersion());
     supplement.setStatus(res.getStatus());
     supplement.setContent(Enumerations.CodeSystemContentMode.SUPPLEMENT);
-    supplement.setSupplements(res.getUrl());
-    supplement.setCaseSensitive(false);
+    // A translation supplements the exact source version used to generate it.
+    supplement.setSupplements(res.getUrl() + (res.hasVersion() ? "|" + res.getVersion() : ""));
+    // caseSensitive describes the source code system, not its supplement.
+    supplement.setExperimental(pf.sourceIg.getExperimental());
     supplement.setPublisher(pf.sourceIg.getPublisher());
     supplement.setContactList(pf.sourceIg.getContactList());
     supplement.setCopyright(pf.sourceIg.getCopyright());
