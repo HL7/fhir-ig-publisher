@@ -401,6 +401,8 @@ public class PublisherFields {
     @Getter @Setter private boolean signatureAsR6;
     // signatures-agent-who: who a signature says signed it (see PublisherSigner.setWho)
     @Getter @Setter private String signatureAgentWho;
+    // signatures-jades: sign as the JAdES proposal has it (see PublisherSigner.jades)
+    @Getter @Setter private boolean signatureJades;
 
     public String packageId() {
         var ig = publishedIg == null ? sourceIg : publishedIg;
