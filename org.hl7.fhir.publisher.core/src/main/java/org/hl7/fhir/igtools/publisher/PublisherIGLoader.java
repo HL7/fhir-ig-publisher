@@ -24,7 +24,6 @@ import org.hl7.fhir.igtools.publisher.realm.RealmBusinessRules;
 import org.hl7.fhir.igtools.publisher.realm.USRealmBusinessRules;
 import org.hl7.fhir.igtools.renderers.ValidationPresenter;
 import org.hl7.fhir.igtools.spreadsheets.IgSpreadsheetParser;
-import org.hl7.fhir.utilities.MappingSpace;
 import org.hl7.fhir.igtools.templates.TemplateManager;
 import org.hl7.fhir.igtools.templates.TrustedTemplates;
 import org.hl7.fhir.model.Base;
@@ -61,7 +60,6 @@ import org.hl7.fhir.services.renderers.utils.RenderingContext;
 import org.hl7.fhir.services.terminology.TerminologyFunctions;
 import org.hl7.fhir.services.testfactory.TestDataFactory;
 import org.hl7.fhir.model.tools.ExtensionConstants;
-import org.hl7.fhir.utilities.UserDataNames;
 import org.hl7.fhir.utilities.*;
 import org.hl7.fhir.utilities.filesystem.CSFile;
 import org.hl7.fhir.utilities.filesystem.ManagedFileAccess;
@@ -257,7 +255,7 @@ public class PublisherIGLoader extends PublisherBase {
               String t = line.trim();
               if (t.contains("@npm:"))
                 t = StringUtils.substringAfter(t, "@npm:");
-              
+
               if (t.contains(":")) {
                 String name = t.substring(0, t.indexOf(":")).trim();
                 String value = t.substring(t.indexOf(":")+1).trim();
@@ -997,7 +995,9 @@ public class PublisherIGLoader extends PublisherBase {
           keepTranslationsWhenTranslating = "preserve".equals(p.getValue());
           break;
         case "lang-pack":
-          pf.setLanguagePack("true".equals(p.getValue()));
+        case "lang-pack-global":
+        case "globalLanguagePack":
+          applyLanguagePackParameter(pc, p.getValue());
           break;
         case "wcag-conformant":
           pf.setWcagConformant("true".equals(p.getValue()));
@@ -2084,16 +2084,16 @@ public class PublisherIGLoader extends PublisherBase {
   }
 
   /**
-   * Incubator IGs define candidate resources for a future version of FHIR (as additional resources), 
-   * and java code has been generated for them into the core library (org.hl7.fhir.r5.igs.*). The 
-   * incubator-ig parameter (which can repeat) takes a code from the list of incubator IGs that code 
-   * has been prepared for. For each such IG this registers the generated parsers with the core 
-   * parsers (overriding the base-specification definitions), collects the definition package(s) to 
-   * load into the context (see loadIncubatorPackage), and registers the IG's hand-written renderers 
-   * on the publisher's RendererFactory - so that the publisher parses, resolves and renders the 
+   * Incubator IGs define candidate resources for a future version of FHIR (as additional resources),
+   * and java code has been generated for them into the core library (org.hl7.fhir.r5.igs.*). The
+   * incubator-ig parameter (which can repeat) takes a code from the list of incubator IGs that code
+   * has been prepared for. For each such IG this registers the generated parsers with the core
+   * parsers (overriding the base-specification definitions), collects the definition package(s) to
+   * load into the context (see loadIncubatorPackage), and registers the IG's hand-written renderers
+   * on the publisher's RendererFactory - so that the publisher parses, resolves and renders the
    * incubator version of the resources rather than the base specification version.
-   * 
-   * Codes currently supported: 
+   *
+   * Codes currently supported:
    *   hl7.fhir.uv.testing - the FHIR Testing IG (TestPlan, TestScript, TestReport). Accepted, but now a
    *     no-op: the Testing IG is always in scope (model context, renderers and version convertors)
    */
@@ -2116,8 +2116,8 @@ public class PublisherIGLoader extends PublisherBase {
   }
 
   /**
-   * As well as registering the generated code for an incubator IG (see registerIncubatorIG), the 
-   * package that contains the definitions that the code was generated from is loaded into the 
+   * As well as registering the generated code for an incubator IG (see registerIncubatorIG), the
+   * package that contains the definitions that the code was generated from is loaded into the
    * context (once it exists), so that the definitions in the context agree with the generated code
    */
   private void loadIncubatorPackage(String pid) throws Exception {
@@ -4494,7 +4494,7 @@ public class PublisherIGLoader extends PublisherBase {
       } else if (Utilities.existsInList(rtype, "po", "xliff", "json")) {
         System.out.println("Ignoring file "+f.getAbsolutePath()+" - unknown format '"+ext+"'. Allowed = po, xliff, json");
       } else {
-        CanonicalResource cr = (CanonicalResource) this.pf.context.fetchResourceById(rtype, id);
+        CanonicalResource cr = resolveTranslationSupplementSource(f, rtype, id, ext);
         if (cr == null) {
           System.out.println("Ignoring file "+f.getAbsolutePath()+" - the resource "+rtype+"/"+id+" is not known");
         } else {
@@ -4543,6 +4543,86 @@ public class PublisherIGLoader extends PublisherBase {
     }
   }
 
+  /**
+   * Translation files can identify an exact source: a PO fhir:sourceCanonical comment,
+   * a JSON fhir:sourceCanonical property, or an XLIFF root sourceCanonical attribute
+   * in the http://hl7.org/fhir namespace. An explicit source must resolve exactly;
+   * falling back to another dependency would translate the wrong resource.
+   * Files without source metadata retain the existing lookup by type and id.
+   */
+  CanonicalResource resolveTranslationSupplementSource(File file, String type, String id, String format)
+      throws IOException, ParserConfigurationException, SAXException {
+    String reference = translationSupplementSourceReference(file, format);
+    if (reference == null) {
+      return (CanonicalResource) pf.context.fetchResourceById(type, id);
+    }
+    String[] parts = reference.split("\\|", -1);
+    if (parts.length != 2 || parts[0].isBlank() || parts[1].isBlank()) {
+      throw new FHIRException("Translation source in " + file.getName() + " must be a canonical URL followed by |version");
+    }
+    Resource resource = pf.context.fetchResource(Resource.class, reference);
+    if (!(resource instanceof CanonicalResource)) {
+      throw new FHIRException("Cannot resolve translation source " + reference + " for " + file.getName());
+    }
+    CanonicalResource source = (CanonicalResource) resource;
+    if (!type.equals(source.fhirType()) || !id.equals(source.getId())
+        || !parts[0].equals(source.getUrl()) || !parts[1].equals(source.getVersion())) {
+      throw new FHIRException("Translation source " + reference + " does not exactly match " + type + "/" + id + " in " + file.getName());
+    }
+    return source;
+  }
+
+  private String translationSupplementSourceReference(File file, String format)
+      throws IOException, ParserConfigurationException, SAXException {
+    String reference = null;
+    if ("po".equals(format)) {
+      for (String line : FileUtilities.fileToLines(file)) {
+        if (line.startsWith("#. fhir:sourceCanonical:")) {
+          if (reference != null) {
+            throw new FHIRException("Duplicate fhir:sourceCanonical comments in " + file.getName());
+          }
+          reference = line.substring("#. fhir:sourceCanonical:".length()).trim();
+        }
+      }
+    }
+    if ("json".equals(format)) {
+      JsonObject json = org.hl7.fhir.utilities.json.parser.JsonParser.parseObject(file);
+      if (json.has("fhir:sourceCanonical")) {
+        reference = json.asString("fhir:sourceCanonical");
+        if (reference == null) {
+          throw new FHIRException("fhir:sourceCanonical in " + file.getName() + " must be a canonical URL followed by |version");
+        }
+      }
+    } else if ("xliff".equals(format)) {
+      org.w3c.dom.Element root = XMLUtil.parseToDom(FileUtilities.fileToBytes(file), true).getDocumentElement();
+      String name = root.getLocalName() == null ? root.getNodeName() : root.getLocalName();
+      if (!"xliff".equals(name)) {
+        throw new FHIRException("Not an XLIFF document: " + file.getName());
+      }
+      if (root.hasAttributeNS("http://hl7.org/fhir", "sourceCanonical")) {
+        reference = root.getAttributeNS("http://hl7.org/fhir", "sourceCanonical");
+      }
+    }
+    return reference;
+  }
+
+  void applyLanguagePackParameter(String name, String value) {
+    switch (name) {
+      case "lang-pack":
+        pf.setLanguagePack("true".equals(value));
+        break;
+      case "globalLanguagePack":
+      case "lang-pack-global":
+        if (!"true".equals(value) && !"false".equals(value)) {
+          throw new FHIRException("Unknown value for '" + name + "': '" + value + "'; expected true or false");
+        }
+        pf.setGlobalLanguagePack("true".equals(value));
+        break;
+      default:
+        throw new IllegalArgumentException("Unknown language pack parameter: " + name);
+    }
+  }
+
   private CodeSystem makeSupplement(CanonicalResource res, boolean content) {
     String id = "cs-"+ pf.defaultTranslationLang +"-"+res.getId();
     CodeSystem supplement = new CodeSystem();
@@ -4558,8 +4638,11 @@ public class PublisherIGLoader extends PublisherBase {
     supplement.setContactList(pf.sourceIg.getContactList());
     supplement.setCopyright(pf.sourceIg.getCopyright());
 
-    if (pf.isLanguagePack()) {
+    if (pf.isLanguagePack() || pf.isGlobalLanguagePack()) {
       supplement.addExtension(ExtensionDefinitions.EXT_SUPPL_TYPE, new CodeType("lang-pack"));
+      if (pf.isGlobalLanguagePack()) {
+        supplement.addExtension(ExtensionDefinitions.EXT_SUPPL_GLOBAL, new BooleanType(true));
+      }
     }
 
     supplement.setName(res.getName());
