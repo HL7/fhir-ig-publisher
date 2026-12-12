@@ -86,6 +86,8 @@ class ConformanceStatementHandler {
   private Map<String, Integer> langCounts = new HashMap<>();
   private Map<String, ActorDefinition> actorDefs;
   private Map<String, Coding> categories;
+  private String categoryVsUrl;
+  private String categoryProblem;
   private String rootUrl;
   private ActorDefinitionRenderer rr;
   private ImplementationGuide thisIg;
@@ -149,7 +151,20 @@ class ConformanceStatementHandler {
   }
   
   public Coding findCategory(String id) {
-    return categories.get(id);
+    return categories == null ? null : categories.get(id);
+  }
+
+  /*
+   * Explains why findCategory didn't find a category code, for use in the error about the conformance statement
+   */
+  public String describeMissingCategory(String code) {
+    if (categoryVsUrl == null) {
+      return "Category '"+code+"' can't be used because the IG has no 'requirements-category-vs' parameter naming the value set of categories";
+    } else if (categoryProblem != null) {
+      return "Category '"+code+"' can't be checked: "+categoryProblem;
+    } else {
+      return "Category '"+code+"' is not in the category value set '"+categoryVsUrl+"'";
+    }
   }
   
   
@@ -157,14 +172,32 @@ class ConformanceStatementHandler {
    * Sets up information in the HTMLInspector that can't be done at the time the inspector is initialized
    * (because all IGs, including the 'current' IG aren't loaded at the time this class first comes into being).
    */
-  public void setup(ImplementationGuide ig) {
+  public void setup(ImplementationGuide ig, List<ValidationMessage> messages) {
     rootUrl = StringUtils.substringBefore(ig.getUrl(), "ImplementationGuide");
     categories = new HashMap<String, Coding>();
+    categoryVsUrl = null;
+    categoryProblem = null;
     for (ImplementationGuideDefinitionParameterComponent param: ig.getDefinition().getParameterList()) {
       if (param.getCode().getSystem().equals("http://hl7.org/fhir/tools/CodeSystem/ig-parameters") && param.getCode().getCode().equals("requirements-category-vs")) {
         String valuesetUrl = param.getValue();
+        categoryVsUrl = valuesetUrl;
+        if (Utilities.noString(valuesetUrl)) {
+          categoryProblem = "The IG parameter 'requirements-category-vs' has no value";
+          messages.add(new ValidationMessage(Source.Publisher, IssueType.NOTFOUND, "ImplementationGuide.definition.parameter", categoryProblem, IssueSeverity.ERROR));
+          break;
+        }
         ValueSet categoriesVs = context.fetchResource(ValueSet.class, valuesetUrl, VersionResolutionRules.defaultRule());
+        if (categoriesVs == null) {
+          categoryProblem = "The value set '"+valuesetUrl+"' named in the IG parameter 'requirements-category-vs' could not be found (check that the URL is the ValueSet's canonical URL, e.g. [canonical]/ValueSet/[id])";
+          messages.add(new ValidationMessage(Source.Publisher, IssueType.NOTFOUND, "ImplementationGuide.definition.parameter", categoryProblem, IssueSeverity.ERROR));
+          break;
+        }
         ValueSetExpansionOutcome expansion = context.expandVS(categoriesVs, false, true, 100);
+        if (expansion == null || expansion.getValueset() == null) {
+          categoryProblem = "The value set '"+valuesetUrl+"' named in the IG parameter 'requirements-category-vs' could not be expanded"+(expansion != null && expansion.getError() != null ? ": "+expansion.getError() : "");
+          messages.add(new ValidationMessage(Source.Publisher, IssueType.EXCEPTION, "ImplementationGuide.definition.parameter", categoryProblem, IssueSeverity.ERROR));
+          break;
+        }
         loadCategories(expansion.getValueset().getExpansion().getContainsList());
         for (ValueSetExpansionContainsComponent catCode: expansion.getValueset().getExpansion().getContainsList()) {
           categories.put(catCode.getCode(), new Coding(catCode.getSystem(), catCode.getCode(), catCode.getDisplay()));

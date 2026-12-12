@@ -51,6 +51,8 @@ In addition, two common publishing tasks that can be accomplished using the fhir
 * [Publishing Packages](https://hl7.github.io/docs/ig_publisher/publishing-packages)
 * [Publishing Templates](https://hl7.github.io/docs/ig_publisher/publishing-templates)
 
+To run the publisher on a network with no internet access (with a FHIR package server, and a terminology server or `-tx n/a`), see [AIRGAPPED.md](AIRGAPPED.md).
+
 ## Docker
 
 A Dockerfile exists for packaging the IG Publisher and its pre-requisite software as a Docker image.

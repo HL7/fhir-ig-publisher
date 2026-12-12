@@ -24,9 +24,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Scripts and programs committed to the IG's repository: for now, never stop the build, but in the root folder, a
- * warning that says the build will stop (locally, unless the user accepts them with -allow-committed-scripts, recorded
- * in fhir-settings.json for that IG) or be refused (on the ci-build) in a future version; in sub-folders, a warning.
+ * Scripts and programs committed to the IG's repository: in the root folder, they stop the ci-build, whatever was
+ * accepted locally; locally, for now, an error that says the build will stop in a future version (unless the user
+ * accepts them with -allow-committed-scripts, recorded in fhir-settings.json for that IG). In sub-folders, a warning.
  * Only files git tracks count
  */
 class CommittedScriptPermissionTest {
@@ -114,14 +114,15 @@ class CommittedScriptPermissionTest {
   }
 
   @Test
-  void theCiBuildWarnsThatItWillRefuseRootScriptsWhateverTheSettingsSay() throws IOException {
+  void theCiBuildRefusesRootScriptsWhateverTheSettingsSay() throws IOException {
     IGPermissions.allow(settings(), CommittedScriptPermission.PROPERTY, ig("ig"));
     List<String> warnings = new ArrayList<>();
-    CommittedScriptPermission.check(ROOT, ig("ig"), true, true, settings(), warnings::add);
-    assertEquals(1, warnings.size());
-    assertTrue(warnings.get(0).contains("_genonce.sh"), warnings.get(0));
-    assertTrue(warnings.get(0).contains("ci-build will refuse"), warnings.get(0));
-    assertFalse(warnings.get(0).contains("accepted"), warnings.get(0));
+    String ig = ig("ig");
+    FHIRException e = assertThrows(FHIRException.class, () -> CommittedScriptPermission.check(ROOT, ig, true, true, settings(), warnings::add));
+    assertTrue(e.getMessage().contains("_genonce.sh"), e.getMessage());
+    assertTrue(e.getMessage().contains("ci-build doesn't build"), e.getMessage());
+    assertFalse(e.getMessage().contains("accepted"), e.getMessage());
+    assertTrue(warnings.isEmpty(), warnings.toString());
   }
 
   @Test
@@ -137,12 +138,14 @@ class CommittedScriptPermissionTest {
   }
 
   @Test
-  void theCiBuildWarnsAboutSubFoldersAndTheRoot() throws IOException {
+  void theCiBuildWarnsAboutSubFoldersAndStopsForTheRoot() throws IOException {
     List<String> warnings = new ArrayList<>();
     List<String> both = new ArrayList<>(ROOT);
     both.addAll(SUB);
-    CommittedScriptPermission.check(both, ig("ig"), true, false, settings(), warnings::add);
-    assertEquals(2, warnings.size());
+    String ig = ig("ig");
+    assertThrows(FHIRException.class, () -> CommittedScriptPermission.check(both, ig, true, false, settings(), warnings::add));
+    assertEquals(1, warnings.size());
+    assertTrue(warnings.get(0).contains("scripts/build.sh"), warnings.get(0));
   }
 
   @Test
@@ -152,7 +155,7 @@ class CommittedScriptPermissionTest {
     assertEquals(1, warnings.size());
     assertTrue(warnings.get(0).contains(CommittedScriptPermission.PARAMETER), warnings.get(0));
     assertTrue(warnings.get(0).contains("_updatePublisher.bat"), warnings.get(0));
-    assertTrue(warnings.get(0).contains("the build will stop"), warnings.get(0));
+    assertTrue(warnings.get(0).contains("local build will stop"), warnings.get(0));
     assertFalse(Files.exists(dir.resolve("fhir-settings.json")));
   }
 
@@ -175,11 +178,11 @@ class CommittedScriptPermissionTest {
     assertEquals(1, warnings.size());
     assertTrue(warnings.get(0).contains("_genonce.sh"));
     assertTrue(warnings.get(0).contains("accepted"), warnings.get(0));
-    assertTrue(warnings.get(0).contains("ci-build will refuse"), warnings.get(0));
+    assertTrue(warnings.get(0).contains("ci-build refuses"), warnings.get(0));
     // but not for another IG
     warnings.clear();
     CommittedScriptPermission.check(ROOT, ig("other"), false, false, settings(), warnings::add);
-    assertTrue(warnings.get(0).contains("the build will stop"), warnings.get(0));
+    assertTrue(warnings.get(0).contains("local build will stop"), warnings.get(0));
   }
 
   @Test
@@ -187,21 +190,21 @@ class CommittedScriptPermissionTest {
     ExternalLinkPermission.allow(settings(), ig("ig"));
     List<String> warnings = new ArrayList<>();
     CommittedScriptPermission.check(ROOT, ig("ig"), false, false, settings(), warnings::add);
-    assertTrue(warnings.get(0).contains("the build will stop"), warnings.get(0));
+    assertTrue(warnings.get(0).contains("local build will stop"), warnings.get(0));
   }
 
   /**
-   * Root-folder scripts and programs that haven't been accepted are errors (on the ci-build, whatever was accepted
-   * locally); those in sub-folders, and those the user has accepted, are warnings
+   * Locally, root-folder scripts and programs that haven't been accepted are errors; those in sub-folders, and those
+   * the user has accepted, are warnings. On the ci-build, root-folder ones stop the build, whatever was accepted locally
    */
   @Test
   void unacceptedRootScriptsAreErrorsAndTheRestWarnings() throws IOException {
     List<String> both = new ArrayList<>(ROOT);
     both.addAll(SUB);
-    for (boolean ciBuild : new boolean[] { true, false }) {
+    {
       List<String> warnings = new ArrayList<>();
       List<String> errors = new ArrayList<>();
-      CommittedScriptPermission.check(both, ig("ig"), ciBuild, false, settings(), warnings::add, errors::add);
+      CommittedScriptPermission.check(both, ig("ig"), false, false, settings(), warnings::add, errors::add);
       assertEquals(1, errors.size());
       assertTrue(errors.get(0).contains("_genonce.sh"), errors.get(0));
       assertEquals(1, warnings.size());
@@ -214,11 +217,12 @@ class CommittedScriptPermissionTest {
     assertTrue(errors.isEmpty(), errors.toString());
     assertEquals(1, warnings.size());
     assertTrue(warnings.get(0).contains("accepted"), warnings.get(0));
-    // but the ci-build doesn't go by what was accepted locally
+    // but the ci-build doesn't go by what was accepted locally: it stops
     warnings.clear();
-    CommittedScriptPermission.check(ROOT, ig("ig"), true, false, settings(), warnings::add, errors::add);
+    String ig = ig("ig");
+    assertThrows(FHIRException.class, () -> CommittedScriptPermission.check(ROOT, ig, true, false, settings(), warnings::add, errors::add));
     assertTrue(warnings.isEmpty(), warnings.toString());
-    assertEquals(1, errors.size());
+    assertTrue(errors.isEmpty(), errors.toString());
   }
 
   @Test
@@ -238,14 +242,14 @@ class CommittedScriptPermissionTest {
     write(ig, "go.command", "x");
     write(ig, "build", "#!/bin/bash\necho hi");
     write(ig, "input/pagecontent/index.md", "# Index\n");
-    write(ig, "input/pagecontent/notes.md", "#!not really, but it starts that way\n");
+    write(ig, "notes.md", "#!not really, but it starts that way\n");
     write(ig, "input/fsh/profiles.fsh", "Profile: X");
     write(ig, ".git/hooks/pre-commit.sh", "x"); // not part of the IG
     // the executable bit doesn't count
-    Path exec = ig.resolve("input/images/diagram.png");
-    write(ig, "input/images/diagram.png", "png");
+    Path exec = ig.resolve("diagram.png");
+    write(ig, "diagram.png", "png");
     exec.toFile().setExecutable(true);
-    assertEquals(List.of("_genonce.BAT", "_genonce.sh", "build", "go.command", "input/pagecontent/notes.md", "run.cmd", "setup.ps1"),
+    assertEquals(List.of("_genonce.BAT", "_genonce.sh", "build", "go.command", "notes.md", "run.cmd", "setup.ps1"),
         CommittedScriptPermission.findScripts(ig.toString()));
   }
 
@@ -253,11 +257,11 @@ class CommittedScriptPermissionTest {
   void whatCountsAsAProgram() throws IOException {
     Path ig = Path.of(ig("ig"));
     // by extension, whatever is in them
-    write(ig, "input-cache/publisher.jar", "not really a jar");
+    write(ig, "publisher.jar", "not really a jar");
     write(ig, "tool.EXE", "x");
-    write(ig, "lib/native.dll", "x");
-    write(ig, "lib/libthing.so", "x");
-    write(ig, "lib/libthing.dylib", "x");
+    write(ig, "native.dll", "x");
+    write(ig, "libthing.so", "x");
+    write(ig, "libthing.dylib", "x");
     write(ig, "Thing.class", "x");
     // by content, whatever they are called
     write(ig, "elf", bytes(0x7F, 'E', 'L', 'F', 2, 1, 1));
@@ -268,15 +272,15 @@ class CommittedScriptPermissionTest {
     zip(ig, "classes.bin", "org/hl7/Main.class");
     // not programs
     write(ig, "dos.txt", windows(false)); // 'MZ' but no PE header
-    write(ig, "input/pagecontent/mz.md", "MZ is where it starts\n");
-    zip(ig, "input/images/examples.zip", "patient.json", "observation.xml");
-    zip(ig, "input/images/spec.docx", "[Content_Types].xml", "word/document.xml");
-    write(ig, "input/images/broken.zip", bytes('P', 'K', 3, 4, 0, 0));
-    write(ig, "input/images/diagram.png", bytes(0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A));
+    write(ig, "mz.md", "MZ is where it starts\n");
+    zip(ig, "examples.zip", "patient.json", "observation.xml");
+    zip(ig, "spec.docx", "[Content_Types].xml", "word/document.xml");
+    write(ig, "broken.zip", bytes('P', 'K', 3, 4, 0, 0));
+    write(ig, "diagram.png", bytes(0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A));
     write(ig, "empty", new byte[0]);
     write(ig, "one", bytes('#'));
-    assertEquals(List.of("Thing.class", "classes.bin", "elf", "input-cache/publisher.jar", "lib/libthing.dylib", "lib/libthing.so", "lib/native.dll",
-        "macho", "publisher.zip", "tool.EXE", "universal", "win.dat"),
+    assertEquals(List.of("Thing.class", "classes.bin", "elf", "libthing.dylib", "libthing.so", "macho",
+        "native.dll", "publisher.jar", "publisher.zip", "tool.EXE", "universal", "win.dat"),
         CommittedScriptPermission.findScripts(ig.toString()));
   }
 
@@ -303,5 +307,31 @@ class CommittedScriptPermissionTest {
     write(repo, "ig/_genonce.sh", "x");
     assertTrue(git(repo, "add", "."));
     assertEquals(List.of("_genonce.sh"), CommittedScriptPermission.findScripts(repo.resolve("ig").toString()));
+  }
+
+  @Test
+  void withoutGitOnlyTheRootFolderIsChecked() throws IOException {
+    // nothing arrives with a pull, so what is in the sub-folders doesn't matter
+    Path ig = Path.of(ig("ig"));
+    write(ig, "_genonce.sh", "x");
+    write(ig, "input-cache/publisher.jar", "x");
+    write(ig, "output/run.sh", "x");
+    write(ig, "scripts/build.bat", "x");
+    List<String> said = new ArrayList<>();
+    assertEquals(List.of("_genonce.sh"), CommittedScriptPermission.findScripts(ig.toString(), said::add));
+    assertEquals(List.of(), said); // not a git repository: nothing to say
+  }
+
+  @Test
+  void whenGitCantListTheFilesItSaysWhy() throws IOException {
+    Path ig = Path.of(ig("ig"));
+    // a repository git can't use (as when it refuses one another user owns, or git isn't installed)
+    write(ig, ".git", "gitdir: "+dir.resolve("nowhere"));
+    write(ig, "_genonce.sh", "x");
+    write(ig, "input-cache/publisher.jar", "x");
+    List<String> said = new ArrayList<>();
+    assertEquals(List.of("_genonce.sh"), CommittedScriptPermission.findScripts(ig.toString(), said::add));
+    assertEquals(1, said.size());
+    assertTrue(said.get(0).startsWith("git couldn't list the files in the IG's repository ("), said.get(0));
   }
 }

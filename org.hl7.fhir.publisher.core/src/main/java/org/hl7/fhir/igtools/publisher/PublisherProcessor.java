@@ -31,6 +31,7 @@ import org.hl7.fhir.services.renderers.ParametersRenderer;
 import org.hl7.fhir.services.renderers.ResourceRenderer;
 import org.hl7.fhir.services.renderers.utils.RenderingContext;
 import org.hl7.fhir.services.renderers.utils.ResourceWrapper;
+import org.hl7.fhir.utilities.Utilities;
 import org.hl7.fhir.utilities.UserDataNames;
 import org.hl7.fhir.utilities.*;
 import org.hl7.fhir.utilities.i18n.I18nConstants;
@@ -1923,6 +1924,10 @@ public class PublisherProcessor extends PublisherBase  {
     for (FetchedFile f : pf.fileList) {
       for (FetchedResource r : f.getResources()) {
         res = res + countExtensionUsage(r.getElement(), fixedUrl);
+        if (r.getLogicalElement() != null) {
+          // an example of a logical model (a Binary): its content is the logical element, not the Binary
+          res = res + countExtensionUsage(r.getLogicalElement(), fixedUrl);
+        }
       }
     }
     return res;
@@ -2001,6 +2006,7 @@ public class PublisherProcessor extends PublisherBase  {
   public void checkSignBundles() throws Exception {
     log("Checking for Bundles to sign");
     this.pf.signer.setAgentWho(pf.getSignatureAgentWho());
+    this.pf.signer.setJades(pf.isSignatureJades());
     for (FetchedFile f : pf.changeList) {
       for (FetchedResource r : f.getResources()) {
         if ("Bundle".equals(r.fhirType())) {
@@ -2013,7 +2019,7 @@ public class PublisherProcessor extends PublisherBase  {
                 List<Element> sigs = resource.getChildrenByName("signature");
                 if (sigs.size() == 1) {
                   Element sig = sigs.get(0);
-                  if (!sig.hasChild("data") && "application/jose".equals(sig.getNamedChildValue("sigFormat"))) {
+                  if (!sig.hasChild("data") && Utilities.existsInList(sig.getNamedChildValue("sigFormat"), "application/jose", "application/jose+json")) {
                     this.pf.signer.signBundleR6(r.getElement(), signatureProvenances, sig, PublisherSigner.SignatureType.JOSE);
                   }
                   if (!sig.hasChild("data") && "application/pkcs7-signature".equals(sig.getNamedChildValue("sigFormat"))) {

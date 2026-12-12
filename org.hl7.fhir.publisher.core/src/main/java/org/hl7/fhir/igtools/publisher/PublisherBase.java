@@ -961,11 +961,13 @@ public class PublisherBase implements ILoggingService {
     boolean changed = false;
     int i = 0;
     for (ValueSet.ConceptSetComponent inc : vs.getCompose().getIncludeList()) {
-      changed = checkValueSetVersions(f, inc, "ValueSet.compose.include["+i+"]") || changed;
+      changed = checkValueSetVersionsLatest(f, inc, "ValueSet.compose.include["+i+"]") || changed;
       i++;
     }
+    i = 0;
     for (ValueSet.ConceptSetComponent inc : vs.getCompose().getExcludeList()) {
       changed = checkValueSetVersionsLatest(f, inc, "ValueSet.compose.exclude["+i+"]") || changed;
+      i++;
     }
     return changed;
   }

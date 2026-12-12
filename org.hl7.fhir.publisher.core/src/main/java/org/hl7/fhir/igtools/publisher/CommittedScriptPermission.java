@@ -4,12 +4,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileVisitResult;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -21,6 +19,8 @@ import java.util.function.Consumer;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
+import org.hl7.fhir.exceptions.FHIRException;
+
 /**
  * Scripts and programs committed to the IG's repository. IG editors are used to running the scripts in an IG's root
  * folder (_genonce, _updatePublisher...), and to running the jars and programs that sit beside them, and they arrive with
@@ -31,16 +31,17 @@ import java.util.zip.ZipFile;
  * A script is a file with a script extension (see SCRIPT_EXTENSIONS) or whose first line starts with '#!'. A program is
  * a file with a program extension (see PROGRAM_EXTENSIONS), or whose content is one, whatever it is called: a native
  * executable or library (ELF, Mach-O, Windows PE), a Java class, or a jar (a zip with classes or a manifest in it - other
- * zips are fine). Only files git tracks count, so ones the user put in the IG's folder and git ignores are fine (when the
- * folder isn't a git repository, or git can't be run, every file in it counts). The executable bit doesn't count: plenty
- * of IGs have it on content files.
+ * zips are fine). Only files git tracks count, so ones the user put in the IG's folder and git ignores are fine . When the
+ * folder isn't a git repository, or git can't be run, only the files in the root folder are checked: nothing arrives
+ * with a pull then, so the sub-folders don't matter, but people still run what is in the root folder out of habit. The
+ * executable bit doesn't count: plenty of IGs have it on content files.
  *
- * For now, none of this stops the build: scripts and programs in the root folder are an error in qa.html (a warning
- * once the user has accepted them), saying what will happen in a future version. Then,
- * scripts and programs in the root folder will be refused on the ci-build, and locally the build will stop unless the
- * user has accepted them for the IG: with -allow-committed-scripts, which records the IG's folder (where it really is)
- * in "allowCommittedScripts" in fhir-settings.json (that already works, so people can accept them now). What they do is
- * not checked: accepting them is the user's decision. Ones in sub-folders are a warning, everywhere, now and then
+ * Scripts and programs in the root folder stop the ci-build: it refuses to build the IG. Locally, for now, they are an
+ * error in qa.html (a warning once the user has accepted them). In a future version the local build will stop too,
+ * unless the user has accepted them for the IG: with -allow-committed-scripts, which records the IG's folder (where it
+ * really is) in "allowCommittedScripts" in fhir-settings.json (that already works, so people can accept them now).
+ * Accepting them doesn't apply to the ci-build. What they do is not checked: accepting them is the user's decision.
+ * Ones in sub-folders are a warning, everywhere
  */
 public class CommittedScriptPermission {
 
@@ -52,6 +53,9 @@ public class CommittedScriptPermission {
 
   /** file extensions that make a file a program */
   public static final Set<String> PROGRAM_EXTENSIONS = Set.of("jar", "war", "ear", "class", "exe", "dll", "msi", "so", "dylib");
+
+  /** how long git has to list the files */
+  private static final int GIT_TIMEOUT_SECONDS = 60;
 
   /** how far into a file to look for a Windows PE header */
   private static final int MAX_PE_OFFSET = 64 * 1024;
@@ -70,7 +74,9 @@ public class CommittedScriptPermission {
 
   /**
    * As check, with the errors apart: scripts and programs in the root folder that the user hasn't accepted. Those in
-   * sub-folders, and those the user has accepted, are warnings
+   * sub-folders, and those the user has accepted, are warnings. On the ci-build, any in the root folder stop the build
+   *
+   * @throws FHIRException on the ci-build, when there are scripts or programs in the root folder
    *
    * @param warn where the warnings go
    * @param error where the errors go
@@ -93,10 +99,9 @@ public class CommittedScriptPermission {
         + "so anyone who can change the repository can run code on the computer of everyone who builds the IG. Remove them from the repository "
         + "(people who want them can get them from their source, and keep them out of the IG's repository)";
     if (ciBuild) {
-      error.accept(what+". "+why+". IMPORTANT: in a future version of the IG Publisher, the ci-build will refuse to build an IG that has these");
-      return;
+      throw new FHIRException(what+". "+why+". The ci-build doesn't build an IG that has these");
     }
-    String ciBuildToo = "Note that in a future version of the IG Publisher, the ci-build will refuse to build an IG that has these, whatever you accept here";
+    String ciBuildToo = "Note that the ci-build refuses to build an IG that has these, whatever you accept here";
     if (settingsPath != null && IGPermissions.isAllowed(settingsPath, PROPERTY, root)) {
       warn.accept(what+". These are accepted for this IG, as recorded in "+settingsPath+". Their content hasn't been checked. "+ciBuildToo);
       return;
@@ -110,21 +115,37 @@ public class CommittedScriptPermission {
       }
       return;
     }
-    error.accept(what+". "+why+". IMPORTANT: in a future version of the IG Publisher, the build will stop here, and the ci-build will refuse to build the IG. "
+    error.accept(what+". "+why+". The ci-build refuses to build an IG that has these, and in a future version of the IG Publisher, the local build will stop here too. "
         + "If you accept these as they are, you can say so now by running the IG Publisher with '"+PARAMETER+"'"
         + (settingsPath != null ? " (recorded in "+settingsPath+", for this IG)" : "")
         + ", and local builds will go on then (but not the ci-build). The IG Publisher doesn't check what they do: accepting them is your decision");
   }
 
   /**
-   * The scripts and programs in the IG's folder that git tracks, relative to the folder, with '/', sorted. When the
-   * folder isn't in a git repository, or git can't be run, all the files in it (but not in .git)
+   * As findScripts(root, log), with nothing said when git can't list the files
    */
   public static List<String> findScripts(String root) throws IOException {
+    return findScripts(root, s -> {});
+  }
+
+  /**
+   * The scripts and programs in the IG's folder that git tracks, relative to the folder, with '/', sorted. When the
+   * folder isn't in a git repository, or git can't be run, the ones directly in the folder (not in its sub-folders)
+   *
+   * @param log told why, when the folder is in a git repository but git couldn't list the files in it (git isn't
+   *   installed, or refuses to work there - such as a repository another user owns): then only the root folder is
+   *   checked, and files in it that git ignores are reported too
+   */
+  public static List<String> findScripts(String root, Consumer<String> log) throws IOException {
     Path r = Path.of(root).toAbsolutePath().normalize();
-    List<String> files = gitTrackedFiles(r);
+    GitFiles git = gitTrackedFiles(r);
+    List<String> files = git.files;
     if (files == null) {
-      files = allFiles(r);
+      if (inGitRepository(r)) {
+        log.accept("git couldn't list the files in the IG's repository ("+git.problem+"), so the check for committed scripts and programs "
+            + "only looks at the files in the IG's root folder, and reports them whether git ignores them or not");
+      }
+      files = rootFiles(r);
     }
     List<String> res = new ArrayList<>();
     for (String f : files) {
@@ -222,69 +243,119 @@ public class CommittedScriptPermission {
     }
   }
 
-  /** the files git tracks in the folder (relative to it), or null if it isn't in a git repository, or git can't be run */
-  static List<String> gitTrackedFiles(Path root) {
+  /** what git said: the files it tracks, or (files is null) why it couldn't list them */
+  static class GitFiles {
+    final List<String> files;
+    final String problem;
+
+    private GitFiles(List<String> files, String problem) {
+      this.files = files;
+      this.problem = problem;
+    }
+  }
+
+  /**
+   * the files git tracks in the folder (relative to it), or why it couldn't list them: it isn't in a git repository, or
+   * git can't be run, or refuses to work there, or took too long
+   */
+  static GitFiles gitTrackedFiles(Path root) {
+    Process p;
     try {
-      Process p = new ProcessBuilder("git", "ls-files", "-z")
+      p = new ProcessBuilder("git", "ls-files", "-z")
           .directory(root.toFile())
-          .redirectError(ProcessBuilder.Redirect.DISCARD)
           .redirectInput(ProcessBuilder.Redirect.from(nullFile()))
           .start();
-      ByteArrayOutputStream out = new ByteArrayOutputStream();
-      try (InputStream in = p.getInputStream()) {
-        in.transferTo(out);
-      }
-      if (!p.waitFor(60, TimeUnit.SECONDS)) {
-        p.destroyForcibly();
-        return null;
-      }
-      if (p.exitValue() != 0) {
-        return null; // not a git repository (or one git won't work in)
-      }
-      List<String> res = new ArrayList<>();
-      for (String s : out.toString(StandardCharsets.UTF_8).split("\0")) {
-        if (!s.isEmpty()) {
-          res.add(s);
-        }
-      }
-      return res;
     } catch (IOException e) {
-      return null; // no git
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      return null;
+      return new GitFiles(null, "git couldn't be run: "+e.getMessage());
     }
+    // both read while git runs, so that git can't block writing to a full pipe, and the timeout counts from the start
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    ByteArrayOutputStream err = new ByteArrayOutputStream();
+    Thread outReader = drain(p.getInputStream(), out);
+    Thread errReader = drain(p.getErrorStream(), err);
+    try {
+      if (!p.waitFor(GIT_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+        p.destroyForcibly();
+        return new GitFiles(null, "git didn't finish within "+GIT_TIMEOUT_SECONDS+" seconds");
+      }
+      outReader.join(TimeUnit.SECONDS.toMillis(GIT_TIMEOUT_SECONDS));
+      errReader.join(TimeUnit.SECONDS.toMillis(GIT_TIMEOUT_SECONDS));
+    } catch (InterruptedException e) {
+      p.destroyForcibly();
+      Thread.currentThread().interrupt();
+      return new GitFiles(null, "interrupted");
+    }
+    if (p.exitValue() != 0) {
+      String msg = firstLines(err.toString(StandardCharsets.UTF_8));
+      return new GitFiles(null, "git ls-files failed"+(msg.isEmpty() ? "" : ": "+msg));
+    }
+    List<String> res = new ArrayList<>();
+    for (String s : out.toString(StandardCharsets.UTF_8).split("\0")) {
+      if (!s.isEmpty()) {
+        res.add(s);
+      }
+    }
+    return new GitFiles(res, null);
+  }
+
+  /** reads the stream to its end on another thread (one that doesn't keep the publisher running) */
+  private static Thread drain(InputStream in, ByteArrayOutputStream dest) {
+    Thread t = new Thread(() -> {
+      try (InputStream s = in) {
+        s.transferTo(dest);
+      } catch (IOException e) {
+        // the process was stopped
+      }
+    }, "git ls-files reader");
+    t.setDaemon(true);
+    t.start();
+    return t;
+  }
+
+  /** git's message, as one line: its first few lines, joined, and not too long */
+  private static String firstLines(String s) {
+    StringBuilder b = new StringBuilder();
+    int count = 0;
+    for (String line : s.split("\n")) {
+      String l = line.trim();
+      if (!l.isEmpty() && count < 4) {
+        if (b.length() > 0) {
+          b.append(" ");
+        }
+        b.append(l);
+        count++;
+      }
+    }
+    return b.length() > 500 ? b.substring(0, 500)+"..." : b.toString();
+  }
+
+  /** whether the folder, or one it's in, has a .git (a folder, or a file in a worktree or submodule) */
+  static boolean inGitRepository(Path folder) {
+    for (Path p = folder; p != null; p = p.getParent()) {
+      if (Files.exists(p.resolve(".git"), LinkOption.NOFOLLOW_LINKS)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static java.io.File nullFile() {
     return new java.io.File(System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows") ? "NUL" : "/dev/null");
   }
 
-  /** every file in the folder (relative to it), not following links to folders, and not in .git */
-  static List<String> allFiles(Path root) throws IOException {
+  /** the files directly in the folder (not folders, or links to them) */
+  static List<String> rootFiles(Path root) throws IOException {
     List<String> res = new ArrayList<>();
     if (!Files.isDirectory(root)) {
       return res;
     }
-    Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
-      @Override
-      public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-        return dir.getFileName() != null && ".git".equals(dir.getFileName().toString()) ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
-      }
-
-      @Override
-      public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-        if (!attrs.isDirectory()) {
-          res.add(root.relativize(file).toString());
+    try (DirectoryStream<Path> ds = Files.newDirectoryStream(root)) {
+      for (Path p : ds) {
+        if (!Files.isDirectory(p)) {
+          res.add(p.getFileName().toString());
         }
-        return FileVisitResult.CONTINUE;
       }
-
-      @Override
-      public FileVisitResult visitFileFailed(Path file, IOException exc) {
-        return FileVisitResult.CONTINUE;
-      }
-    });
+    }
     return res;
   }
 

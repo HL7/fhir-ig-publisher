@@ -351,12 +351,12 @@ public class HTMLInspector {
   }
 
   public List<ValidationMessage> check(String statusMessageDef, Map<String, String> statusMessagesLang) throws IOException {
-    csHandler.setup(this.ig);
     this.statusMessageDef = statusMessageDef;
     this.statusMessagesLang = statusMessagesLang;
     iteration ++;
 
     List<ValidationMessage> messages = new ArrayList<ValidationMessage>();
+    csHandler.setup(this.ig, messages);
 
     log.logDebugMessage(ILoggingService.LogCategory.HTML, "CheckHTML: List files");
     // list new or updated files
