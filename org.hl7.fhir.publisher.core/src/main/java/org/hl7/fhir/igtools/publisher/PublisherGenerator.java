@@ -3928,6 +3928,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
   // CSV columns identify the display language; rows identify the language being named.
   JsonArray generateLanguageMetadata(List<String> codes, Map<String, Map<String, String>> langDisplays, ValueSet vs) throws IOException {
     JsonArray langs = new JsonArray();
+    Map<String, Map<String, String>> supplementDisplays = languageSupplementDisplays(codes);
     Pattern rtlLocales = Pattern.compile("^(ar|dv|he|iw|fa|nqo|ps|sd|ug|ur|yi|.*[-_](Arab|Hebr|Thaa|Nkoo|Tfng))(?!.*[-_](Latn|Cyrl)($|-|_))($|-|_)");
     for (String code : codes) {
       JsonObject language = new JsonObject();
@@ -3954,6 +3955,9 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
             }
           }
         }
+        if (Utilities.noString(display)) {
+          display = supplementDisplays.getOrDefault(displayLanguage, Collections.emptyMap()).get(code);
+        }
         if (!Utilities.noString(display)) {
           language.add("display-" + displayLanguage, display);
           if (displayLanguage.equals(code)) {
@@ -3975,6 +3979,46 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       language.add("display", nativeDisplay);
     }
     return langs;
+  }
+
+  // BCP 47 is external: a supplement can supply its designations even when no base
+  // CodeSystem is loaded. Read the local context only; language navigation must work offline.
+  private Map<String, Map<String, String>> languageSupplementDisplays(List<String> codes) {
+    Map<String, Map<String, String>> displays = new HashMap<>();
+    if (pf.context == null) {
+      return displays;
+    }
+    Map<String, CodeSystem> latest = new TreeMap<>();
+    for (CodeSystem supplement : pf.context.fetchResourcesByType(CodeSystem.class)) {
+      // There is no BCP 47 version attached to this metadata: do not apply version-specific packs.
+      if (supplement.hasUrl() && supplement.getContent() == Enumerations.CodeSystemContentMode.SUPPLEMENT
+          && "urn:ietf:bcp:47".equals(supplement.getSupplements())) {
+        CodeSystem previous = latest.get(supplement.getUrl());
+        if (previous == null || VersionUtilities.compareVersionsGeneral(supplement.getVersion(), previous.getVersion()) > 0) {
+          latest.put(supplement.getUrl(), supplement);
+        }
+      }
+    }
+    for (CodeSystem supplement : latest.values()) {
+      if (!CodeSystemUtilities.isGlobalSupplement(supplement)) {
+        continue;
+      }
+      for (String code : codes) {
+        CodeSystem.ConceptDefinitionComponent concept = CodeSystemUtilities.findCode(supplement.getConceptList(), code);
+        if (concept == null) {
+          continue;
+        }
+        for (CodeSystem.ConceptDefinitionDesignationComponent designation : concept.getDesignationList()) {
+          if (codes.contains(designation.getLanguage()) && !Utilities.noString(designation.getValue())
+              && (!designation.hasUse() || ("http://terminology.hl7.org/CodeSystem/designation-usage".equals(designation.getUse().getSystem())
+                  && "display".equals(designation.getUse().getCode())))) {
+            // Canonical URL order makes conflicts between distinct packs deterministic.
+            displays.computeIfAbsent(designation.getLanguage(), key -> new HashMap<>()).putIfAbsent(code, designation.getValue());
+          }
+        }
+      }
+    }
+    return displays;
   }
 
   public ValueSet.ConceptReferenceComponent getConceptReference(ValueSet vs, String system, String code) {
