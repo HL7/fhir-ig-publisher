@@ -22,13 +22,17 @@ import org.hl7.fhir.convertors.factory.VersionConvertorFactory_50_N;
 import org.hl7.fhir.exceptions.FHIRException;
 import org.hl7.fhir.igtools.publisher.HTMLInspector.LoadedFile;
 import org.hl7.fhir.igtools.publisher.HTMLInspector.XhtmlNodeHolder;
+import org.hl7.fhir.model.core.ActorDefinition;
+import org.hl7.fhir.model.core.Enumerations.PublicationStatus;
+import org.hl7.fhir.model.core.ImplementationGuide;
+import org.hl7.fhir.model.core.ImplementationGuide.ImplementationGuideDefinitionParameterComponent;
 import org.hl7.fhir.model.core.*;
+import org.hl7.fhir.model.core.Requirements.ConformanceExpectation;
+import org.hl7.fhir.model.core.ValueSet.ValueSetExpansionContainsComponent;
+import org.hl7.fhir.model.core.VersionResolutionRules;
+import org.hl7.fhir.model.extensions.ExtensionUtilities;
 import org.hl7.fhir.model.utilities.formats.OutputStyle;
 import org.hl7.fhir.services.context.IWorkerContext;
-import org.hl7.fhir.model.extensions.ExtensionUtilities;
-import org.hl7.fhir.model.core.Enumerations.PublicationStatus;
-import org.hl7.fhir.model.core.ImplementationGuide.ImplementationGuideDefinitionParameterComponent;
-import org.hl7.fhir.model.core.ValueSet.ValueSetExpansionContainsComponent;
 import org.hl7.fhir.services.renderers.ActorDefinitionRenderer;
 import org.hl7.fhir.services.renderers.Renderer.RenderingStatus;
 import org.hl7.fhir.services.renderers.RendererFactory;
@@ -280,7 +284,8 @@ class ConformanceStatementHandler {
       for (ActorDefinition actor: usedActors.values()) {
         Requirements.RequirementsActorComponent actorRef = req.addActor();
         actorRef.setReference(actor.getUrl());
-        actorRef.setKey(actor.getId());
+        actorRef.addExtension(EXT_REQACTORKEY, new IdType(actor.getId()) );
+        // can't do this... actorRef.setKey(actor.getId());
       }
     }
     
@@ -448,7 +453,7 @@ class ConformanceStatementHandler {
     }
   }
   
-  private boolean matchConfExpect(List<Enumeration<Requirements.ConformanceExpectation>> l1, List<String> l2, boolean hasShallNot) {
+  private boolean matchConfExpect(List<Enumeration<ConformanceExpectation>> l1, List<String> l2, boolean hasShallNot) {
     List<String> l1Cond = new ArrayList<>();
     for (int i = 0; i < l1.size(); i++){
       l1Cond.add(l1.get(i).asStringValue());
