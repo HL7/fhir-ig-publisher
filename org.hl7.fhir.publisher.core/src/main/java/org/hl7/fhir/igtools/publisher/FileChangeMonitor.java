@@ -415,27 +415,44 @@ public class FileChangeMonitor implements Closeable {
 
     // folders that can't be read, or that are gone by the time they're registered, are skipped
     private void registerRecursive(Path directory) throws IOException {
-      Files.walkFileTree(directory, new SimpleFileVisitor<Path>() {
-        @Override
-        public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-          try {
-            registerDirectory(dir);
-          } catch (IOException e) {
-            System.out.println("Unable to watch " + dir + ": " + e.getMessage());
-            return FileVisitResult.SKIP_SUBTREE;
-          }
-          recursiveDirs.add(dir.toAbsolutePath().normalize());
-          return FileVisitResult.CONTINUE;
-        }
+      registerTree(directory, null);
+    }
 
-        @Override
-        public FileVisitResult visitFileFailed(Path file, IOException exc) {
-          if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
-            System.out.println("Unable to watch " + file + ": " + exc.getMessage());
-          }
-          return FileVisitResult.CONTINUE;
+    /**
+     * Watches the folder and the folders in it, and if report isn't null, reports the files in them as created. Each
+     * folder is registered before it's listed, so that a file or folder made in it is either in the listing or in
+     * the events that follow. Files.walkFileTree can't be used for this: it opens a folder's stream (which on
+     * Windows already reads the folder) before preVisitDirectory, so what was made between the two was missed
+     * (SUSHI making fsh-generated and then fsh-generated/resources)
+     */
+    private void registerTree(Path directory, Ignored report) {
+      Path dir = directory.toAbsolutePath().normalize();
+      try {
+        registerDirectory(dir);
+      } catch (IOException e) {
+        if (Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+          System.out.println("Unable to watch " + dir + ": " + e.getMessage());
         }
-      });
+        return;
+      }
+      recursiveDirs.add(dir);
+      List<Path> folders = new ArrayList<>();
+      try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
+        for (Path entry : stream) {
+          if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
+            folders.add(entry);
+          } else if (report != null) {
+            report(entry.toAbsolutePath().normalize(), FileChangeEvent.ChangeType.CREATED, report);
+          }
+        }
+      } catch (IOException | DirectoryIteratorException e) {
+        if (Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+          System.out.println("Unable to watch " + dir + ": " + e.getMessage());
+        }
+      }
+      for (Path folder : folders) {
+        registerTree(folder, report);
+      }
     }
 
     // watch the parent folder for the folder to be made; if it's there already (made again before this), watch it now
@@ -458,23 +475,7 @@ public class FileChangeMonitor implements Closeable {
 
     // a folder made after monitoring started (e.g. by git, or a new input/images/x): watch it, and report what's in it already
     private void watchNewDirectory(Path directory, Ignored ignored) {
-      try {
-        registerRecursive(directory);
-        Files.walkFileTree(directory, new SimpleFileVisitor<Path>() {
-          @Override
-          public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-            report(file.toAbsolutePath().normalize(), FileChangeEvent.ChangeType.CREATED, ignored);
-            return FileVisitResult.CONTINUE;
-          }
-
-          @Override
-          public FileVisitResult visitFileFailed(Path file, IOException exc) {
-            return FileVisitResult.CONTINUE;
-          }
-        });
-      } catch (IOException e) {
-        System.out.println("Unable to watch " + directory + ": " + e.getMessage());
-      }
+      registerTree(directory, ignored);
     }
 
     private void report(Path path, FileChangeEvent.ChangeType changeType, Ignored ignored) {
