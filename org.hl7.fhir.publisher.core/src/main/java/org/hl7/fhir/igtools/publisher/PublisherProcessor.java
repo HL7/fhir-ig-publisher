@@ -1698,7 +1698,9 @@ public class PublisherProcessor extends PublisherBase  {
           ProfileUtilities putils = new ProfileUtilities(this.pf.context, null, this.pf.igpkp);
           putils.setXver(this.pf.context.getXVer());
           putils.setForPublication(true);
-          putils.setMasterSourceFileNames(this.pf.specMaps.get(0).getTargets());
+          for (SpecMapManager map : this.pf.specMaps) {
+            putils.getTargetPageSets().add(map.asTargetPageSet());
+          }
           putils.setLocalFileNames(pageTargets());
           if (VersionUtilities.isR4Plus(this.pf.version)) {
             putils.setNewSlicingProcessing(true);

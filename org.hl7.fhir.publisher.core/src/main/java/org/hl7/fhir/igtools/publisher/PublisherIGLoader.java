@@ -2830,7 +2830,9 @@ public class PublisherIGLoader extends PublisherBase {
     loadTranslationSupplements(igf);
 
     checkCustomResourceExamples();
-    pf.context.getCutils().setMasterSourceNames(pf.specMaps.get(0).getTargets());
+    for (SpecMapManager map : this.pf.specMaps) {
+      pf.context.getCutils().getTargetPageSets().add(map.asTargetPageSet());
+    }
     pf.context.getCutils().setLocalFileNames(pageTargets());
 
     loadConformance1(true);
@@ -3088,6 +3090,9 @@ public class PublisherIGLoader extends PublisherBase {
     pf.rc.setShowSummaryTable(false);
     pf.rc.setInferResourceConformance(pf.inferResourceConformance);
     pf.rc.setWcagConformant(pf.isWcagConformant());
+    for (SpecMapManager map : this.pf.specMaps) {
+      pf.rc.getProfileUtilities().getTargetPageSets().add(map.asTargetPageSet());
+    }
     // resources aren't structurally changed once they are loaded, so analysis done while rendering them can be kept
     pf.rc.setCacheResourceAnalysis(true);
     for (FetchedFile f : pf.fileList) {
@@ -3193,7 +3198,7 @@ public class PublisherIGLoader extends PublisherBase {
               }
               if (rg.hasDescription()) {
                 String desc = rg.getDescription();
-                String descNew = ProfileUtilities.processRelativeUrls(desc, "", this.pf.igpkp.specPath(), this.pf.context.getResourceNames(), this.pf.specMaps.get(0).getTargets(), pageTargets(), false);
+                String descNew = pf.rc.getProfileUtilities().processRelativeUrls(desc, "", this.pf.igpkp.specPath(), this.pf.context.getResourceNames(), pageTargets(), false);
                 if (!desc.equals(descNew)) {
                   rg.setDescription(descNew);
                   //                System.out.println("change\r\n"+desc+"\r\nto\r\n"+descNew);

@@ -775,7 +775,9 @@ public class PublisherBase implements ILoggingService {
                 utils = new ProfileUtilities(this.pf.context, null, this.pf.igpkp);
                 utils.setXver(this.pf.context.getXVer());
                 utils.setForPublication(true);
-                utils.setMasterSourceFileNames(this.pf.specMaps.get(0).getTargets());
+                for (SpecMapManager map : this.pf.specMaps) {
+                  utils.getTargetPageSets().add(map.asTargetPageSet());
+                }
                 utils.setLocalFileNames(pageTargets());
                 if (VersionUtilities.isR4Plus(this.pf.version)) {
                   utils.setNewSlicingProcessing(true);
@@ -837,6 +839,9 @@ public class PublisherBase implements ILoggingService {
           changed = true;
           sd.getDifferential().getElementList().add(0, new ElementDefinition().setPath(p == null ? sd.getType() : p.substring(0, p.indexOf("."))));
         }
+        for (SpecMapManager map : this.pf.specMaps) {
+          utils.getTargetPageSets().add(map.asTargetPageSet());
+        }
         utils.setDefWebRoot(this.pf.igpkp.getCanonical());
         try {
           if (base.getUserString(UserDataNames.render_webroot) != null) {
@@ -871,6 +876,7 @@ public class PublisherBase implements ILoggingService {
     logDebugMessage(LogCategory.CONTEXT, "Context.See "+sd.getUrl());
     this.pf.context.cacheResourceFromPackage(sd, this.pf.packageInfo);
   }
+
 
   protected boolean checkCanonicalsForVersions(FetchedFile f, CanonicalResource bc, boolean snapshotMode) {
     boolean changed = false;
@@ -939,7 +945,7 @@ public class PublisherBase implements ILoggingService {
         return true;
       }
     } else {
-      Map<String, String> lst = PublisherBase.this.pf.validationFetcher.fetchCanonicalResourceVersionMap(null, null, url);
+      Map<String, String> lst = PublisherBase.this.pf.validationFetcher.fetchCanonicalResourceVersionMap(null, url);
       if (lst.size() < 2) {
         return false;
       } else {
@@ -992,7 +998,9 @@ public class PublisherBase implements ILoggingService {
     ProfileUtilities utils = new ProfileUtilities(pf.context, null, pf.igpkp);
     utils.setXver(pf.context.getXVer());
     utils.setForPublication(true);
-    utils.setMasterSourceFileNames(pf.specMaps.get(0).getTargets());
+    for (SpecMapManager map : this.pf.specMaps) {
+      utils.getTargetPageSets().add(map.asTargetPageSet());
+    }
     utils.setLocalFileNames(pageTargets());
     if (VersionUtilities.isR4Plus(pf.version)) {
       utils.setNewSlicingProcessing(true);
@@ -1792,7 +1800,7 @@ public class PublisherBase implements ILoggingService {
           return true;
         }
       } else {
-        Map<String, String> lst = PublisherBase.this.pf.validationFetcher.fetchCanonicalResourceVersionMap(null, null, url);
+        Map<String, String> lst = PublisherBase.this.pf.validationFetcher.fetchCanonicalResourceVersionMap(null, url);
         if (lst.size() < 2) {
           return false;
         } else {
