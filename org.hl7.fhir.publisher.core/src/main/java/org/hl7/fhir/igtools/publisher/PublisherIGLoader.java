@@ -1406,36 +1406,40 @@ public class PublisherIGLoader extends PublisherBase {
     hs.registerFunction(new TerminologyFunctions.ValidateVSFunction());
     hs.registerFunction(new TerminologyFunctions.TranslateFunction());
 
-    pf.validator = new InstanceValidator(pf.context, hs, pf.context.getXVer(), pf.validatorSession, new ValidatorSettings()); // todo: host services for reference resolution....
-    pf.validator.setAllowXsiLocation(true);
-    pf.validator.setNoBindingMsgSuppressed(true);
-    pf.validator.setNoExtensibleWarnings(!allowExtensibleWarnings);
-    pf.validator.setHintAboutNonMustSupport(pf.hintAboutNonMustSupport);
-    pf.validator.setAnyExtensionsAllowed(pf.anyExtensionsAllowed);
-    pf.validator.setAllowExamples(true);
-    pf.validator.setCrumbTrails(true);
-    pf.validator.setWantCheckSnapshotUnchanged(true);
-    pf.validator.setForPublication(true);
-    pf.validator.setEnforceAggregationOutsideBundles(false);
-    pf.validator.getSettings().setDisplayWarningMode(pf.displayWarnings);
+    pf.validatorSettings = new ValidatorSettings();
+    pf.validator = new InstanceValidator(pf.context, hs, pf.context.getXVer()); // todo: host services for reference resolution....
+    pf.validatorSettings.setAllowXsiLocation(true);
+    pf.validatorSettings.setNoBindingMsgSuppressed(true);
+    pf.validatorSettings.setNoExtensibleWarnings(!allowExtensibleWarnings);
+    pf.validatorSettings.setHintAboutNonMustSupport(pf.hintAboutNonMustSupport);
+    pf.validatorSettings.setAnyExtensionsAllowed(pf.anyExtensionsAllowed);
+    pf.validatorSettings.setAllowExamplesInReferences(true);
+    pf.validatorSettings.setCrumbTrails(true);
+    pf.validatorSettings.setWantCheckSnapshotUnchanged(true);
+    pf.validatorSettings.setForPublication(true);
+    pf.validatorSettings.setEnforceAggregationOutsideBundles(false);
+    // the proposal to leave patient comments out of what a signature signs is being tested at the signatures
+    // connectathon. This will be revisited once the connectathon is over
+    pf.validatorSettings.setSignaturesIgnorePatientComments(true);
+    pf.validatorSettings.setDisplayWarningMode(pf.displayWarnings);
     pf.cu = new ContextUtilities(pf.context, pf.suppressedMappings);
 
-    pf.pvalidator = new ProfileValidator(pf.context, pf.validator.getSettings(), pf.context.getXVer(), pf.validatorSession);
-    pf.csvalidator = new CodeSystemValidator(pf.context, pf.validator.getSettings(), pf.context.getXVer(), pf.validatorSession);
+    pf.pvalidator = new ProfileValidator(pf.context, pf.context.getXVer());
+    pf.csvalidator = new CodeSystemValidator(pf.context, pf.context.getXVer());
     pf.pvalidator.setCheckAggregation(pf.checkAggregation);
-    pf.validator.setShowMessagesFromReferences(pf.showReferenceMessages);
-    pf.validator.getExtensionDomains().addAll(extensionDomains);
-    pf.validator.setNoExperimentalContent(pf.noExperimentalContent);
-    pf.validator.setFhirPathTypesCaseInsensitive(pf.fhirPathTypesCaseInsensitive);
-    pf.validator.getExtensionDomains().add(ExtensionDefinitions.EXT_PRIVATE_BASE);
+    pf.validatorSettings.setShowMessagesFromReferences(pf.showReferenceMessages);
+    pf.validatorSettings.getExtensionDomains().addAll(extensionDomains);
+    pf.validatorSettings.setNoExperimentalContent(pf.noExperimentalContent);
+    pf.validatorSettings.setFhirPathTypesCaseInsensitive(pf.fhirPathTypesCaseInsensitive);
+    pf.validatorSettings.getExtensionDomains().add(ExtensionDefinitions.EXT_PRIVATE_BASE);
     pf.validationFetcher = new ValidationServices(pf.context, pf.igpkp, pf.sourceIg, pf.fileList, pf.npmList, pf.bundleReferencesResolve, pf.specMaps, pf.linkSpecMaps, pf.module, allLangs());
     pf.validator.setFetcher(pf.validationFetcher);
     pf.validator.setPolicyAdvisor(pf.validationFetcher);
 
     if (!pf.generateVersions.isEmpty()) {
       Collections.sort(pf.generateVersions);
-      pf.validator.getSettings().setMinVersion(VersionUtilities.getMajMin(pf.generateVersions.get(0)));
-      pf.validator.getSettings().setMaxVersion(VersionUtilities.getMajMin(pf.generateVersions.get(pf.generateVersions.size()-1)));
+      pf.validatorSettings.setMinVersion(VersionUtilities.getMajMin(pf.generateVersions.get(0)));
+      pf.validatorSettings.setMaxVersion(VersionUtilities.getMajMin(pf.generateVersions.get(pf.generateVersions.size()-1)));
     }
 
     pf.otherFilesStartup.add(Utilities.path(pf.tempDir, "_data"));
