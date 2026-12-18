@@ -335,6 +335,11 @@ public class PublisherSigner {
         }
       }
     }
+    // for discussion (not in the specification): a document's patient notes sections are left out of what is signed,
+    // so that the patient can add notes without breaking the signatures - the sections of the Composition itself
+    // (not ones inside another section) with the title "Patient's Comments". The validator leaves them out when it
+    // checks a signature in a Provenance (BundleValidator.patientNotesSections), so the two have to agree
+    entriesToIgnore.addAll(patientNotesSections(bnd));
     if (canon == null) {
       canon = xml ? "http://hl7.org/fhir/canonicalization/xml" : "http://hl7.org/fhir/canonicalization/json";
       if ("document".equals(bnd.getNamedChildValue("type"))) {
@@ -539,6 +544,42 @@ public class PublisherSigner {
       throw new IllegalArgumentException("Unsupported key type: " + publicKey.getAlgorithm());
     }
     return jwk;
+  }
+
+  private static final String PATIENT_NOTES_CODE = "51855-5";
+  private static final String PATIENT_NOTES_TITLE = "Patient's Comments";
+
+  /**
+   * The patient notes sections (LOINC 51855-5) that are left out of what is signed, in a document Bundle's Composition
+   * (its first entry): sections of the Composition itself, with the title "Patient's Comments" (in any case)
+   */
+  private static List<Element> patientNotesSections(Element bundle) {
+    List<Element> res = new ArrayList<>();
+    if (!"document".equals(bundle.getNamedChildValue("type"))) {
+      return res;
+    }
+    List<Element> entries = bundle.getChildrenByName("entry");
+    Element entry = entries.isEmpty() ? null : entries.get(0);
+    Element comp = entry == null ? null : entry.getNamedChild("resource", false);
+    if (comp != null && "Composition".equals(comp.fhirType())) {
+      findPatientNotes(comp, res);
+    }
+    return res;
+  }
+
+  private static void findPatientNotes(Element parent, List<Element> res) {
+    for (Element section : parent.getChildrenByName("section")) {
+      boolean notes = false;
+      Element code = section.getNamedChild("code");
+      if (code != null) {
+        for (Element coding : code.getChildrenByName("coding")) {
+          notes = notes || ("http://loinc.org".equals(coding.getNamedChildValue("system")) && PATIENT_NOTES_CODE.equals(coding.getNamedChildValue("code")));
+        }
+      }
+      if (notes && PATIENT_NOTES_TITLE.equalsIgnoreCase(section.getNamedChildValue("title"))) { // case doesn't matter
+        res.add(section);
+      }
+    }
   }
 
   private static boolean hasDigitalSignature(Element provenance) {
