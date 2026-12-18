@@ -201,11 +201,14 @@ class FileChangeMonitorTest {
     makeAgain(sd.getParent());
     Files.writeString(sd, "{}");
 
-    assertTrue(reportedPaths(sd).contains(sd.toAbsolutePath()), "fsh-generated isn't watched once it's made");
+    List<Path> made = reportedPaths(sd);
+    assertTrue(made.contains(sd.toAbsolutePath()), () -> "fsh-generated isn't watched once it's made: reported " + made);
     Thread.sleep(200);
     monitor.clearChanges();
     Files.writeString(sd, "{ }");
-    assertTrue(reportedPaths(sd).contains(sd.toAbsolutePath()), "fsh-generated isn't watched once it's made");
+    // on Windows, the edit can be reported by the file's short name (STRUCT~1.JSO)
+    List<Path> edited = reportedPaths(sd);
+    assertTrue(edited.contains(sd.toAbsolutePath()), () -> "fsh-generated isn't watched once it's made: reported " + edited);
   }
 
   @Test
