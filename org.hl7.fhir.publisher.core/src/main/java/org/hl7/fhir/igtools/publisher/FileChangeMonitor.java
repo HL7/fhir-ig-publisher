@@ -335,6 +335,14 @@ public class FileChangeMonitor implements Closeable {
     impl.stopMonitoring();
   }
 
+  /**
+   * What is being watched (the folders, and whether each one's key is still valid, and the folders waited for), for
+   * working out why a change wasn't reported
+   */
+  String describeWatches() {
+    return impl.describeWatches();
+  }
+
   @Override
   public void close() throws IOException {
     impl.close();
@@ -354,6 +362,9 @@ public class FileChangeMonitor implements Closeable {
     void clearChanges();
     void stopMonitoring();
     void close() throws IOException;
+    default String describeWatches() {
+      return "(polling)";
+    }
   }
 
   // WatchService implementation (Linux, Windows)
@@ -754,6 +765,16 @@ public class FileChangeMonitor implements Closeable {
     @Override
     public void clearChanges() {
       changeQueue.clear();
+    }
+
+    @Override
+    public String describeWatches() {
+      List<String> keys = new ArrayList<>();
+      for (Map.Entry<WatchKey, Path> e : watchKeys.entrySet()) {
+        keys.add(e.getValue() + (e.getKey().isValid() ? "" : " (invalid)") + (recursiveDirs.contains(e.getValue()) ? " (recursive)" : ""));
+      }
+      Collections.sort(keys);
+      return "watching " + keys + ", waiting for " + awaitedDirs + ", monitor running: " + isWatching();
     }
 
     // the watch service is left open, so that monitoring can be started again
