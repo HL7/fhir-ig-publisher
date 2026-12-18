@@ -1634,7 +1634,8 @@ public class HTMLInspector {
         referencesValidatorPack = true;
       }
     }
-    if (x.getNodeType() == NodeType.Text) {
+    // not the content of a script or style: code like "function(c)" isn't a use of (C)
+    if (x.getNodeType() == NodeType.Text && !(parent != null && Utilities.existsInList(parent.getName(), "script", "style"))) {
       String tx = x.allText().toUpperCase();
       if (tx.contains("©") || tx.contains("®") || tx.contains("(R)") || tx.contains("(TM)") || tx.contains("(C)") ) {
         noteCopyrightUse(parent == null ? tx : null, parent, FileUtilities.getRelativePath(rootFolder, lf.filename));
