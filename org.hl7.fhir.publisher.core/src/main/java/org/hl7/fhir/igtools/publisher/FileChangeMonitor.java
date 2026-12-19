@@ -609,7 +609,7 @@ public class FileChangeMonitor implements Closeable {
         @SuppressWarnings("unchecked")
         WatchEvent<Path> ev = (WatchEvent<Path>) event;
         Path filename = ev.context();
-        changedPath = longName(directory, filename);
+        changedPath = directory.resolve(filename);
 
         // a watched folder made again (e.g. SUSHI clearing fsh-generated) is watched again now, without waiting for its
         // old key to be cancelled: on Windows a deleted folder is pending delete until the watch service lets go of it,
@@ -640,28 +640,6 @@ public class FileChangeMonitor implements Closeable {
         }
       }
       report(changedPath, changeType, ignored);
-    }
-
-    /**
-     * On Windows an event can name a file by its short (8.3) name instead of its own (ReadDirectoryChangesW: "it is
-     * unspecified which"), e.g. STRUCT~1.JSO for StructureDefinition-example.json, or FSH-GE~1 for fsh-generated. The
-     * files watched, the folders waited for and the build's outputs are all known by their own names, so use that.
-     * Only the file's own name is taken from the real path: the folder stays as it was registered (it may itself be
-     * a short name, as the temp folder often is). A file already gone keeps the name the event gave
-     */
-    private static Path longName(Path directory, Path filename) {
-      Path path = directory.resolve(filename);
-      if (filename.toString().indexOf('~') >= 0) {
-        try {
-          Path name = path.toRealPath(LinkOption.NOFOLLOW_LINKS).getFileName();
-          if (name != null) {
-            return directory.resolve(name.toString());
-          }
-        } catch (IOException e) {
-          // deleted already
-        }
-      }
-      return path;
     }
 
     private void resetKey(WatchKey key, Path directory, Ignored ignored) {
