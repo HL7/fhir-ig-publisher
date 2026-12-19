@@ -60,7 +60,6 @@ import org.hl7.fhir.utilities.validation.ValidationMessage.Source;
 public class IGKnowledgeProvider implements ProfileKnowledgeProvider, ParserBase.ILinkResolver {
 
   private IWorkerContext context;
-  private SpecMapManager specPaths;
   private Set<String> msgs = new HashSet<String>();
   private String pathToSpec;
   private String canonical;
@@ -347,36 +346,6 @@ public class IGKnowledgeProvider implements ProfileKnowledgeProvider, ParserBase
     }
     String guess = r.getWebPath();
     return guess.replace(".html", "-definitions.html");
-  }
-  
-  // base specification only, only the old json style
-  public void loadSpecPaths(SpecMapManager paths) throws Exception {
-    this.specPaths = paths;
-    for (CanonicalResource bc : context.fetchResourcesByType(CanonicalResource.class)) {
-      String s = getOverride(bc.getUrl());
-      if (s == null) {
-        s = paths.getPath(bc.getUrl(), bc.getMeta().getSource(), bc.fhirType(), bc.getId());
-      }
-      if (s == null && bc instanceof CodeSystem) { // work around for an R2 issue) 
-        CodeSystem cs = (CodeSystem) bc;
-        s = paths.getPath(cs.getValueSet(), null, cs.fhirType(), cs.getId());
-      }
-      if (s != null) {
-        bc.setWebPath(specPath(s));
-      // special cases
-      } else if (bc.hasUrl() && bc.getUrl().equals("http://hl7.org/fhir/ValueSet/security-role-type")) {
-        bc.setWebPath(specPath("valueset-security-role-type.html"));
-      } else if (bc.hasUrl() && bc.getUrl().equals("http://hl7.org/fhir/ValueSet/object-lifecycle-events")) {
-        bc.setWebPath(specPath("valueset-object-lifecycle-events.html"));
-      } else if (bc.hasUrl() && bc.getUrl().equals("http://hl7.org/fhir/ValueSet/performer-function")) {
-        bc.setWebPath(specPath("valueset-performer-function.html"));
-      } else if (bc.hasUrl() && bc.getUrl().equals("http://hl7.org/fhir/ValueSet/written-language")) {
-        bc.setWebPath(specPath("valueset-written-language.html"));
-        
-//      else
-//        System.out.println("No path for "+bc.getUrl());
-      }
-    }    
   }
 
   private String getOverride(String url) {
@@ -747,6 +716,7 @@ public class IGKnowledgeProvider implements ProfileKnowledgeProvider, ParserBase
       StructureDefinition sdt = context.fetchTypeDefinition(head(ed.getBase().getPath()));
       if (sdt != null) {
         sd = sdt;
+        path = ed.getBase().getPath();
       }
     }
     while (sd.getDerivation() == TypeDerivationRule.CONSTRAINT) {

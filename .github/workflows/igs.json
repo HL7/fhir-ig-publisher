@@ -22,6 +22,9 @@
   "WorldHealthOrganization/smart-icvp",
   "openehr-fhir/base-spec",
   "FHIR/openehr-test",
-  "FHIR/hl7.fhir.r4.pt"
+  "FHIR/hl7.fhir.r4.pt",
+  "HL7/bulk-data",
+  "genomics-reporting",
+  "HL7/fhir-consent-management"
 ]
 

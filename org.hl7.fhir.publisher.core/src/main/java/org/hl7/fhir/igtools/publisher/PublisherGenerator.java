@@ -18,6 +18,7 @@ import org.hl7.fhir.exceptions.FHIRException;
 import org.hl7.fhir.igtools.publisher.comparators.PreviousVersionComparator;
 import org.hl7.fhir.igtools.renderers.*;
 import org.hl7.fhir.igtools.renderers.CodeSystemRenderer;
+import org.hl7.fhir.igtools.renderers.NamingSystemRenderer;
 import org.hl7.fhir.igtools.renderers.ExampleScenarioRenderer;
 import org.hl7.fhir.igtools.renderers.OperationDefinitionRenderer;
 import org.hl7.fhir.igtools.renderers.QuestionnaireRenderer;
@@ -81,6 +82,7 @@ import org.hl7.fhir.utilities.json.model.JsonObject;
 import org.hl7.fhir.utilities.json.model.JsonProperty;
 import org.hl7.fhir.utilities.json.model.JsonString;
 import org.hl7.fhir.utilities.npm.NpmPackage;
+import org.hl7.fhir.utilities.npm.NpmPackageSigner;
 import org.hl7.fhir.utilities.npm.ToolsVersion;
 import org.hl7.fhir.utilities.settings.FhirSettings;
 import org.hl7.fhir.utilities.turtle.Turtle;
@@ -108,6 +110,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.hl7.fhir.igtools.publisher.Publisher.*;
+import org.hl7.fhir.utilities.filesystem.ManagedFileAccess;
 
 /**
  * this class is part of the Publisher Core cluster, and handles all the routines that generate content (other than QA). See @Publisher for discussion
@@ -220,9 +223,17 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     if (settings.isSimplifierMode()) {
       return;
     }
+    checkDescriptionsForHtml();
 
     for (String s : pf.context.getBinaryKeysAsSet()) {
       if (needFile(s)) {
+        if (s.endsWith(".js")) {
+          // the publisher's own scripts (from the spec pack): pages may load them
+          TrustedScripts.addContent(pf.context.getBinaryForKey(s));
+          for (String l : allLangs()) {
+            TrustedScripts.addContent(fillLangTemplate(pf.context.getBinaryForKey(s), l));
+          }
+        }
         if (pf.makeQA) {
           checkMakeFile(pf.context.getBinaryForKey(s), Utilities.path(pf.qaDir, s), pf.otherFilesStartup);
         }
@@ -232,6 +243,8 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         }
       }
     }
+
+    writePublisherScripts();
 
     pf.bdr = new BaseRenderer(pf.context, checkAppendSlash(pf.specPath), pf.igpkp, pf.specMaps, pageTargets(), pf.markdownEngine, pf.packge, pf.rc, this);
 
@@ -308,10 +321,10 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       }
       templateBeforeGenerate();
       if (pf.saveExpansionParams) {
-        try (FileOutputStream stream = new FileOutputStream(Utilities.path(pf.tempDir, "parameters-expansion-parameters.json"))) {
+        try (FileOutputStream stream = ManagedFileAccess.outStream(Utilities.path(pf.tempDir, "parameters-expansion-parameters.json"))) {
           new JsonParser(pf.context.getModelContext()).setOutputStyle(OutputStyle.NORMAL).compose(stream, pf.context.getExpansionParameters());
         }
-        try (FileOutputStream stream = new FileOutputStream(Utilities.path(pf.tempDir, "parameters-expansion-parameters.xml"))) {
+        try (FileOutputStream stream = ManagedFileAccess.outStream(Utilities.path(pf.tempDir, "parameters-expansion-parameters.xml"))) {
           new XmlParser(pf.context.getModelContext()).setOutputStyle(OutputStyle.NORMAL).compose(stream, pf.context.getExpansionParameters());
         }
       }
@@ -403,7 +416,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       if (pf.allProfilesXlsx != null) {
         pf.allProfilesXlsx.configure();
         String path = Utilities.path(pf.tempDir, "all-profiles.xlsx");
-        try (FileOutputStream stream = new FileOutputStream(path)) {
+        try (FileOutputStream stream = ManagedFileAccess.outStream(path)) {
           pf.allProfilesXlsx.finish(stream);
         }
         pf.otherFilesRun.add(Utilities.path(pf.tempDir, "all-profiles.xlsx"));
@@ -416,7 +429,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
       for (String s : pf.profileTestCases) {
         logMessage("Running Profile Tests Cases in "+s);
-        new ProfileTestCaseExecutor(pf.rootDir, pf.context, pf.validator, pf.fileList).execute(s);
+        new ProfileTestCaseExecutor(pf.rootDir, pf.context, pf.validator, pf.validatorSettings, pf.validatorSession, pf.fileList).execute(s);
       }
       if (!pf.changeList.isEmpty()) {
         if (isNewML()) {
@@ -467,7 +480,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         pf.otherFilesRun.addAll(change.getKept());
         for (String gone : change.getGone()) {
           if (!isValidFile(gone)) { // unless something else wrote it in this build
-            new File(gone).delete();
+            ManagedFileAccess.file(gone).delete();
           }
         }
         cleanOutput(pf.tempDir);
@@ -507,13 +520,13 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         addFileToNpm(NPMPackageGenerator.Category.OTHER, "validation-summary.json", validationSummaryJson());
         addFileToNpm(NPMPackageGenerator.Category.OTHER, "validation-oo.json", validationSummaryOO());
         for (String t : pf.testDirs) {
-          addTestDir(new File(t), t);
+          addTestDir(ManagedFileAccess.file(t), t);
         }
         for (DataSetInformation t : pf.dataSets) {
           processDataSetContent(t);
         }
         for (String n : pf.otherDirs) {
-          File f = new File(n);
+          File f = ManagedFileAccess.file(n);
           if (f.exists()) {
             for (File ff : f.listFiles()) {
               if (!SimpleFetcher.isIgnoredFile(f.getName())) {
@@ -524,7 +537,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
             logMessage("Other Directory not found: "+n);
           }
         }
-        File pr = new File(Utilities.path(FileUtilities.getDirectoryForFile(settings.getConfigFile()), "publication-request.json"));
+        File pr = ManagedFileAccess.file(Utilities.path(FileUtilities.getDirectoryForFile(settings.getConfigFile()), "publication-request.json"));
         if (settings.getMode() != PublisherUtils.IGBuildMode.PUBLICATION && pr.exists()) {
           addFileToNpm(NPMPackageGenerator.Category.OTHER, "publication-request.json", FileUtilities.fileToBytes(pr));
         }
@@ -543,7 +556,8 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
           try {
             pf.r4tor4b.clonePackage(pf.npmName, pf.npm.filename());
           } catch (Exception e) {
-            pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.EXCEPTION, "package.tgz", "Error converting pacakge to R4B: "+e.getMessage(), ValidationMessage.IssueSeverity.ERROR));
+            e.printStackTrace();
+            pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.EXCEPTION, "package.tgz", "Error converting package to R4B: "+e.getMessage(), ValidationMessage.IssueSeverity.ERROR));
           }
         }
         // the combined package is made from package.tgz, so it has to wait until that has been written. It needs
@@ -556,21 +570,21 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
         if (settings.getMode() == null || settings.getMode() == PublisherUtils.IGBuildMode.MANUAL) {
           if (settings.isCacheVersion()) {
-            try (FileInputStream in = new FileInputStream(pf.npm.filename())) {
+            try (FileInputStream in = ManagedFileAccess.inStream(pf.npm.filename())) {
               pf.pcm.addPackageToCache(pf.packageId(), pf.publishedIg.getVersion(), in, "[output]");
             }
           } else {
-            try (FileInputStream in = new FileInputStream(pf.npm.filename())) {
+            try (FileInputStream in = ManagedFileAccess.inStream(pf.npm.filename())) {
               pf.pcm.addPackageToCache(pf.packageId(), "dev", in, "[output]");
             }
             if (pf.branchName != null) {
-              try (FileInputStream in = new FileInputStream(pf.npm.filename())) {
+              try (FileInputStream in = ManagedFileAccess.inStream(pf.npm.filename())) {
                 pf.pcm.addPackageToCache(pf.packageId(), "dev$"+ pf.branchName, in, "[output]");
               }
             }
           }
         } else if (settings.getMode() == PublisherUtils.IGBuildMode.PUBLICATION) {
-          try (FileInputStream in = new FileInputStream(pf.npm.filename())) {
+          try (FileInputStream in = ManagedFileAccess.inStream(pf.npm.filename())) {
             pf.pcm.addPackageToCache(pf.packageId(), pf.publishedIg.getVersion(), in, "[output]");
           }
         }
@@ -632,11 +646,11 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         pf.inspector.getComparisonFiles().add("comparison-v"+vi.getVersion()+"/index.html");
       }
     }
-    if (pf.ipaComparator != null && pf.ipaComparator.hasLast()) {
-      pf.inspector.getComparisonFiles().add(pf.ipaComparator.getBaseFile());
+    if (pf.ipaComparator != null) {
+      pf.inspector.getComparisonFiles().addAll(pf.ipaComparator.getIndexFiles());
     }
-    if (pf.ipsComparator != null && pf.ipsComparator.hasLast()) {
-      pf.inspector.getComparisonFiles().add(pf.ipsComparator.getBaseFile());
+    if (pf.ipsComparator != null) {
+      pf.inspector.getComparisonFiles().addAll(pf.ipsComparator.getIndexFiles());
     }
     List<ValidationMessage> linkmsgs = settings.isGenerationOff() ? new ArrayList<ValidationMessage>() : pf.inspector.check(statusMessage, statusMessages);
     int bl = 0;
@@ -647,7 +661,8 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       } else if (m.getLevel() == ValidationMessage.IssueSeverity.ERROR && m.getType() != ValidationMessage.IssueType.NOTFOUND) {
         lf++;
       } else if (m.getLevel() == ValidationMessage.IssueSeverity.FATAL) {
-        throw new Exception(m.getMessage());
+        // the build stops before the QA is written, so say which file it's about
+        throw new Exception((m.getLocation() == null ? "" : m.getLocation()+": ")+m.getMessage());
       }
     }
     log("  ... "+Integer.toString(pf.inspector.total())+" html "+checkPlural("file", pf.inspector.total())+", "+Integer.toString(lf)+" "+checkPlural("page", lf)+" invalid xhtml ("+Integer.toString((lf*100)/(pf.inspector.total() == 0 ? 1 : pf.inspector.total()))+"%)");
@@ -660,10 +675,12 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       throw new FHIRException("The auto-build infrastructure does not publish IGs unless the publish-box is present ("+ pf.inspector.getPublishboxParsingSummary()+"). For further information, see note at http://wiki.hl7.org/index.php?title=FHIR_Implementation_Guide_Publishing_Requirements#HL7_HTML_Standards_considerations");
     }
     generateFragmentUsage();
+    signPackages();
     log("Build final .zip");
     if (settings.getMode() == PublisherUtils.IGBuildMode.PUBLICATION) {
       IGReleaseVersionUpdater igvu = new IGReleaseVersionUpdater(pf.outputDir, null, null, new ArrayList<>(), new ArrayList<>(), null, pf.outputDir);
-      String fragment = pf.sourceIg.present()+" - Downloaded Version "+ pf.businessVersion +" See the <a href=\""+ pf.igpkp.getCanonical()+"/history.html\">Directory of published versions</a></p>";
+      // this goes into every page after the html checks have run (and into full-ig.zip), so nothing from the IG goes in unescaped
+      String fragment = Utilities.escapeXml(pf.sourceIg.present())+" - Downloaded Version "+ Utilities.escapeXml(pf.businessVersion) +" See the <a href=\""+ Utilities.escapeXml(pf.igpkp.getCanonical())+"/history.html\">Directory of published versions</a></p>";
       igvu.updateStatement(fragment, 0, null);
     }
     if (settings.getThreads() > 0) {
@@ -709,6 +726,40 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     patchMissingCoreDependency(gen.getPackageJ(), gen.filename(), pf.errors);
   }
 
+  /**
+   * Signs each package in the output with the key in fhir-settings.json (packageSigningKey), if one
+   * is configured, writing {package}.tgz.sigstore.json next to it (see NpmPackageSigner). Done once
+   * every package is finished, since a signature is over the package's final bytes. A key that is
+   * configured but can't be used stops the build: a pipeline that is meant to sign must not quietly
+   * publish unsigned packages. Signatures left in the output by an earlier build are removed first.
+   */
+  private void signPackages() throws IOException {
+    File[] stale = ManagedFileAccess.file(pf.outputDir).listFiles((d, n) -> n.endsWith(".tgz" + NpmPackageSigner.SIGNATURE_SUFFIX));
+    if (stale != null) {
+      for (File f : stale) {
+        f.delete();
+      }
+    }
+    NpmPackageSigner signer = NpmPackageSigner.fromSettings();
+    if (signer == null) {
+      return;
+    }
+    File[] packages = ManagedFileAccess.file(pf.outputDir).listFiles((d, n) -> n.endsWith(".tgz"));
+    if (packages == null || packages.length == 0) {
+      return;
+    }
+    Arrays.sort(packages);
+    String tool = "FHIR IG Publisher " + IGVersionUtil.getVersion();
+    for (File f : packages) {
+      // the IG's own package is signed as the package.json it was written with; the others in the
+      // output (the r4/r4b subsets, the combined package) are read for their name and version
+      JsonObject pj = pf.npm != null && new File(pf.npm.filename()).getAbsoluteFile().equals(f.getAbsoluteFile()) ? pf.npm.getPackageJ() : null;
+      File sig = pj != null && pj.has("name") && pj.has("version") ? signer.sign(f, pj.asString("name"), pj.asString("version"), tool) : signer.sign(f, tool);
+      pf.otherFilesRun.add(sig.getAbsolutePath());
+    }
+    log("Signed " + packages.length + " " + checkPlural("package", packages.length) + " with key " + signer.getKeyId());
+  }
+
   private void genCombinedPackage() throws IOException {
     log("Generating combined package");
     try {
@@ -726,7 +777,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       gen.setVerbose(false);
 
       NpmPackage npm;
-      try (FileInputStream in = new FileInputStream(Utilities.path(pf.outputDir, "package.tgz"))) {
+      try (FileInputStream in = ManagedFileAccess.inStream(Utilities.path(pf.outputDir, "package.tgz"))) {
         npm = NpmPackage.fromPackage(in);
       }
       gen.generateCombinedPackage(npm);
@@ -751,16 +802,81 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
   private void copyData() throws IOException {
     for (String d : pf.dataDirs) {
-      File[] fl = new File(d).listFiles();
+      File[] fl = ManagedFileAccess.file(d).listFiles();
       if (fl == null) {
         logDebugMessage(LogCategory.PROGRESS, "No files found to copy at "+d);
       } else {
         for (File f : fl) {
           String df = Utilities.path(this.pf.tempDir, "_data", f.getName());
           this.pf.otherFilesRun.add(df);
-          FileUtilities.copyFile(f, new File(df));
+          FileUtilities.copyFile(f, ManagedFileAccess.file(df));
         }
       }
+    }
+  }
+
+  /** markup in markdown: a tag, an end tag, a comment, a declaration or a processing instruction */
+  private static final java.util.regex.Pattern MARKDOWN_HTML = java.util.regex.Pattern.compile("<[A-Za-z/!?]");
+  /** a commonmark autolink to an http(s) or mailto url, which is markdown, not html */
+  private static final java.util.regex.Pattern MARKDOWN_AUTOLINK = java.util.regex.Pattern.compile("<(https?://|mailto:)[^\\s<>]*>", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+  /**
+   * Before anything is rendered: a description that has raw html in it is an error (it should already be a validation
+   * error, but descriptions reach the pages in many ways - including through Jekyll's markdownify, which passes html on,
+   * and into data that scripts put into the pages, which the HTML checks can't see). On the ci-build, any at all stops
+   * the build
+   */
+  private void checkDescriptionsForHtml() throws FHIRException {
+    List<String> found = new ArrayList<>();
+    for (FetchedFile f : pf.fileList) {
+      for (FetchedResource r : f.getResources()) {
+        if (r.getElement() != null) {
+          checkDescriptionsForHtml(f, r.getElement(), found);
+        }
+      }
+    }
+    if (!found.isEmpty() && (settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD || settings.getMode() == PublisherUtils.IGBuildMode.WEBSERVER)) {
+      throw new FHIRException("Stopping the build: "+found.size()+" "+Utilities.pluralize("description", found.size())+" contain raw html, which isn't allowed: "
+          +String.join(", ", found.subList(0, Math.min(found.size(), 5)))+(found.size() > 5 ? ", ..." : ""));
+    }
+  }
+
+  private void checkDescriptionsForHtml(FetchedFile f, Element e, List<String> found) {
+    if ("description".equals(e.getName()) && e.isPrimitive() && e.primitiveValue() != null && hasRawHtml(e.primitiveValue())) {
+      found.add(e.getPath());
+      f.getErrors().add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.INVALID, e.getPath(),
+          "The description contains raw html, which isn't allowed (descriptions are markdown, and reach the pages in ways that can't be checked)", ValidationMessage.IssueSeverity.ERROR).setMessageId("DESCRIPTION_RAW_HTML"));
+    }
+    if (e.hasChildren()) {
+      for (Element c : e.getChildList()) {
+        checkDescriptionsForHtml(f, c, found);
+      }
+    }
+  }
+
+  static boolean hasRawHtml(String md) {
+    return MARKDOWN_HTML.matcher(MARKDOWN_AUTOLINK.matcher(md).replaceAll("")).find();
+  }
+
+  public static final String PUBLISHER_SCRIPTS = "fhir-publisher-scripts.js";
+
+  /**
+   * The publisher's own script, beside fhir-table-scripts.js (the templates load both on every page). IG pages can't
+   * have inline scripts, so what the publisher generates puts its values in data- attributes, and this script sets the
+   * page up from them, and defines the functions the publisher's event handlers call
+   */
+  private void writePublisherScripts() throws IOException {
+    byte[] js;
+    try (InputStream is = PublisherGenerator.class.getResourceAsStream("/scripts/"+PUBLISHER_SCRIPTS)) {
+      if (is == null) {
+        throw new IOException("resource /scripts/"+PUBLISHER_SCRIPTS+" not found");
+      }
+      js = is.readAllBytes();
+    }
+    TrustedScripts.addContent(js);
+    checkMakeFile(js, Utilities.path(pf.tempDir, PUBLISHER_SCRIPTS), pf.otherFilesStartup);
+    for (String l : allLangs()) {
+      checkMakeFile(js, Utilities.path(pf.tempDir, l, PUBLISHER_SCRIPTS), pf.otherFilesStartup);
     }
   }
 
@@ -772,6 +888,8 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     if (s.endsWith(".js"))
       return true;
     if (s.startsWith("icon"))
+      return true;
+    if (s.startsWith("conf-"))
       return true;
     if (Utilities.existsInList(s, "modifier.png", "alert.jpg", "tree-filter.png", "mustsupport.png", "information.png", "summary.png", "help.png", "new.png", "lock.png", "external.png", "cc0.png", "target.png", "link.svg"))
       return true;
@@ -1119,7 +1237,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         path = Utilities.path(this.pf.tempDir, r.fhirType()+"-"+r.getId()+".xml");
       }
       f.getOutputNames().add(path);
-      try (FileOutputStream stream = new FileOutputStream(path)) {
+      try (FileOutputStream stream = ManagedFileAccess.outStream(path)) {
         org.hl7.fhir.services.elementmodel.XmlParser xp = new org.hl7.fhir.services.elementmodel.XmlParser(this.pf.context);
         if (suppressId(f, r)) {
           xp.setIdPolicy(ParserBase.IdRenderingPolicy.NotRoot);
@@ -1134,7 +1252,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         path = Utilities.path(this.pf.tempDir, r.fhirType()+"-"+r.getId()+".json");
       }
       f.getOutputNames().add(path);
-      try (FileOutputStream stream = new FileOutputStream(path)) {
+      try (FileOutputStream stream = ManagedFileAccess.outStream(path)) {
         org.hl7.fhir.services.elementmodel.JsonParser jp = new org.hl7.fhir.services.elementmodel.JsonParser(this.pf.context);
         if (suppressId(f, r)) {
           jp.setIdPolicy(ParserBase.IdRenderingPolicy.NotRoot);
@@ -1149,7 +1267,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         path = Utilities.path(this.pf.tempDir, r.fhirType()+"-"+r.getId()+".ttl");
       }
       f.getOutputNames().add(path);
-      try (FileOutputStream stream = new FileOutputStream(path)) {
+      try (FileOutputStream stream = ManagedFileAccess.outStream(path)) {
         org.hl7.fhir.services.elementmodel.TurtleParser tp = new org.hl7.fhir.services.elementmodel.TurtleParser(this.pf.context);
         if (suppressId(f, r)) {
           tp.setIdPolicy(ParserBase.IdRenderingPolicy.NotRoot);
@@ -1277,7 +1395,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     }
     if (wantGen(r, "jekyll-data") && this.pf.produceJekyllData) {
       org.hl7.fhir.services.elementmodel.JsonParser jp = new org.hl7.fhir.services.elementmodel.JsonParser(this.pf.context);
-      try (FileOutputStream bs = new FileOutputStream(Utilities.path(this.pf.tempDir, "_data", r.fhirType()+"-"+r.getId()+".json"))) {
+      try (FileOutputStream bs = ManagedFileAccess.outStream(Utilities.path(this.pf.tempDir, "_data", r.fhirType()+"-"+r.getId()+".json"))) {
         jp.compose(langElement, bs, OutputStyle.NORMAL, null);
       }
     }
@@ -1301,7 +1419,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       long start = System.currentTimeMillis();
       XmlXHtmlRenderer x = new XmlXHtmlRenderer();
       x.setPrism(prism);
-      xp.setLinkResolver(this.pf.igpkp);
+      xp.setLinkResolver(instanceLinkResolver(r));
       xp.setShowDecorations(false);
       if (suppressId(f, r)) {
         xp.setIdPolicy(ParserBase.IdRenderingPolicy.NotRoot);
@@ -1314,7 +1432,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       JsonXhtmlRenderer j = new JsonXhtmlRenderer();
       j.setPrism(prism);
       org.hl7.fhir.services.elementmodel.JsonParser jp = new org.hl7.fhir.services.elementmodel.JsonParser(this.pf.context);
-      jp.setLinkResolver(this.pf.igpkp);
+      jp.setLinkResolver(instanceLinkResolver(r));
       jp.setAllowComments(true);
       if (suppressId(f, r)) {
         jp.setIdPolicy(ParserBase.IdRenderingPolicy.NotRoot);
@@ -1326,7 +1444,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     if (wantGen(r, "ttl-html")) {
       long start = System.currentTimeMillis();
       org.hl7.fhir.services.elementmodel.TurtleParser ttl = new org.hl7.fhir.services.elementmodel.TurtleParser(this.pf.context);
-      ttl.setLinkResolver(this.pf.igpkp);
+      ttl.setLinkResolver(instanceLinkResolver(r));
       Turtle rdf = new Turtle();
       if (suppressId(f, r)) {
         ttl.setIdPolicy(ParserBase.IdRenderingPolicy.NotRoot);
@@ -1394,16 +1512,19 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
             }
           }
 
-          if (html == null) {
-            // No specialised renderer or it failed - fall back to JSON/XML rendering.
-            String rXContentType = rX.getElement().getNamedChildValueSingle("contentType");
-            if (rXContentType.contains("xml")) {
+          if (html == null && rX.getLogicalElement() != null) {
+            // No specialised renderer or it failed - fall back to JSON/XML rendering of the logical content. The
+            // content type is the Binary's, or else the file's; with neither, the BinaryRenderer below shows it
+            String rXContentType = rX.getElement() != null && rX.getElement().fhirType().equals("Binary") ? rX.getElement().getNamedChildValueSingle("contentType") : rX.getContentType();
+            if (rXContentType == null) {
+              // left to the BinaryRenderer
+            } else if (rXContentType.contains("xml")) {
               org.hl7.fhir.services.elementmodel.XmlParser xmlParser = new org.hl7.fhir.services.elementmodel.XmlParser(this.pf.context);
               XmlXHtmlRenderer xmlXHtmlRenderer = new XmlXHtmlRenderer();
               xmlXHtmlRenderer.setPrism(true);
               xmlParser.setElideElements(true);
               xmlXHtmlRenderer.setAutoNamespaces(true);
-              xmlParser.setLinkResolver(this.pf.igpkp);
+              xmlParser.setLinkResolver(instanceLinkResolver(rX));
               xmlParser.setShowDecorations(false);
               if (suppressId(f, rX)) {
                 xmlParser.setIdPolicy(ParserBase.IdRenderingPolicy.NotRoot);
@@ -1414,7 +1535,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
               JsonXhtmlRenderer jsonXhtmlRenderer = new JsonXhtmlRenderer();
               jsonXhtmlRenderer.setPrism(true);
               org.hl7.fhir.services.elementmodel.JsonParser jsonParser = new org.hl7.fhir.services.elementmodel.JsonParser(this.pf.context);
-              jsonParser.setLinkResolver(this.pf.igpkp);
+              jsonParser.setLinkResolver(instanceLinkResolver(rX));
               jsonParser.setAllowComments(true);
               jsonParser.setElideElements(true);
               if (suppressId(f, rX)) {
@@ -1605,11 +1726,8 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     String version = this.settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD ? "current" : this.settings.getMode() == PublisherUtils.IGBuildMode.PUBLICATION ? this.pf.publishedIg.getVersion() : "dev";
     if (isExample(f, r)) {
       // we're going to use javascript to determine the relative path of this for the user.
-      b.append("<p data-fhir=\"generated\"><b>Validation Links:</b></p><ul><li><a href=\"https://confluence.hl7.org/display/FHIR/Using+the+FHIR+Validator\">Validate using FHIR Validator</a> (Java): <code id=\"vl-"+r.fhirType()+"-"+r.getId()+"\">$cmd$</code></li></ul>\r\n");
-      b.append("<script type=\"text/javascript\">\r\n");
-      b.append("  var x = window.location.href;\r\n");
-      b.append("  document.getElementById(\"vl-"+r.fhirType()+"-"+r.getId()+"\").innerHTML = \"java -jar [path]/org.hl7.fhir.validator.jar -ig "+ this.pf.packageId()+"#"+version+" \"+x.substr(0, x.lastIndexOf(\".\")).replace(\"file:///\", \"\") + \".json\";\r\n");
-      b.append("</script>\r\n");
+      // fhir-publisher-scripts.js fills in the command line, which depends on where the page is
+      b.append("<p data-fhir=\"generated\"><b>Validation Links:</b></p><ul><li><a href=\"https://confluence.hl7.org/display/FHIR/Using+the+FHIR+Validator\">Validate using FHIR Validator</a> (Java): <code id=\"vl-"+Utilities.escapeXml(r.fhirType()+"-"+r.getId())+"\" data-fhir-validate-ig=\""+Utilities.escapeXml(this.pf.packageId()+"#"+version)+"\">$cmd$</code></li></ul>\r\n");
     } else if (r.getResource() instanceof StructureDefinition) {
       b.append("<p data-fhir=\"generated\">Validate this resource:</b></p><ul><li><a href=\"https://confluence.hl7.org/display/FHIR/Using+the+FHIR+Validator\">Validate using FHIR Validator</a> (Java): <code>"+
               "java -jar [path]/org.hl7.fhir.validator.jar -ig "+ this.pf.packageId()+"#"+version+" -profile "+((StructureDefinition) r.getResource()).getUrl()+" [resource-to-validate]"+
@@ -1787,7 +1905,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         String path = Utilities.path(this.pf.tempDir, "CodeSystem-"+prefixForContainer + cs.getId()+".xlsx");
         f.getOutputNames().add(path);
         vsg.renderCodeSystem(cs);
-        try (FileOutputStream out = new FileOutputStream(path)) {
+        try (FileOutputStream out = ManagedFileAccess.outStream(path)) {
           vsg.finish(out);
         }
       }
@@ -1847,12 +1965,19 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         if (exp.getValueset() != null) {
           // the tx cache holds on to this expansion, so it's rendered from a copy
           ValueSet expansion = exp.getValueset().copy(Base.COPY_ALL);
-          if (pf.savingExpansions) {
-            this.pf.expansions.add(expansion);
-          }
-          RenderingContext elrc = lrc.withUniqueLocalPrefix("x").withMode(RenderingContext.ResourceRendererMode.END_USER);
           expansion.setCompose(null);
           expansion.setText(null);
+          if (pf.savingExpansions) {
+            // what goes in expansions.xml/json is a resource, so its narrative is generated as narrative for a
+            // resource, not as the page is: no copy buttons or anything else that's only valid in the IG's pages
+            ValueSet saved = expansion.copy(Base.COPY_ALL);
+            RenderingContext slrc = lrc.copy(false);
+            slrc.setMode(RenderingContext.ResourceRendererMode.END_USER);
+            slrc.setRules(RenderingContext.GenerationRules.VALID_RESOURCE);
+            pf.rendererFactory.factory(saved, slrc).renderResource(ResourceWrapper.forResource(slrc, saved));
+            this.pf.expansions.add(saved);
+          }
+          RenderingContext elrc = lrc.withUniqueLocalPrefix("x").withMode(RenderingContext.ResourceRendererMode.END_USER);
           pf.rendererFactory.factory(expansion, elrc).renderResource(ResourceWrapper.forResource(elrc, expansion));
           String html = new XhtmlComposer(XhtmlComposer.XML).compose(expansion.getText().getDiv());
           fragment("ValueSet-"+prefixForContainer+vs.getId()+"-expansion", html, f.getOutputNames(), r, vars, null, start, "expansion", "ValueSet", lang);
@@ -1901,7 +2026,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         String path = Utilities.path(this.pf.tempDir, "ValueSet-"+prefixForContainer + r.getId()+".xlsx");
         f.getOutputNames().add(path);
         vsg.renderValueSet(vs);
-        try (FileOutputStream out = new FileOutputStream(path)) {
+        try (FileOutputStream out = ManagedFileAccess.outStream(path)) {
           vsg.finish(out);
         }
       }
@@ -1960,7 +2085,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       String path = Utilities.path(this.pf.tempDir, prefixForContainer + r.getId()+".xlsx");
       f.getOutputNames().add(path);
       cmg.renderConceptMap(cm);
-      try (FileOutputStream out = new FileOutputStream(path)) {
+      try (FileOutputStream out = ManagedFileAccess.outStream(path)) {
         cmg.finish(out);
       }
     }
@@ -2037,11 +2162,11 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       String lp = isNewML() && lang != null && !lang.equals(this.pf.defaultTranslationLang) ? "-"+lang : "";
       org.hl7.fhir.services.openapi.Writer oa = null;
       if (this.pf.openApiTemplate != null) {
-        try (FileInputStream template = new FileInputStream(Utilities.path(FileUtilities.getDirectoryForFile(this.settings.getConfigFile()), this.pf.openApiTemplate))) {
-          oa = new org.hl7.fhir.services.openapi.Writer(new FileOutputStream(Utilities.path(this.pf.tempDir, cpbs.getId()+ lp+".openapi.json")), template);
+        try (FileInputStream template = ManagedFileAccess.inStream(Utilities.path(FileUtilities.getDirectoryForFile(this.settings.getConfigFile()), this.pf.openApiTemplate))) {
+          oa = new org.hl7.fhir.services.openapi.Writer(ManagedFileAccess.outStream(Utilities.path(this.pf.tempDir, cpbs.getId()+ lp+".openapi.json")), template);
         }
       } else
-        oa = new Writer(new FileOutputStream(Utilities.path(this.pf.tempDir, cpbs.getId()+ lp+".openapi.json")));
+        oa = new Writer(ManagedFileAccess.outStream(Utilities.path(this.pf.tempDir, cpbs.getId()+ lp+".openapi.json")));
       String lic = license();
       String displ = this.pf.context.validateCode(new ValidationOptions(FhirPublication.R5, "en-US"), new Coding("http://hl7.org/fhir/spdx-license",  lic, null), null).getDisplay();
       new OpenApiGenerator(this.pf.context, cpbs, oa).generate(displ, "http://spdx.org/licenses/"+lic+".html");
@@ -2054,16 +2179,116 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     }
   }
 
+  /**
+   * StructureDefinition-{id}-mappings.csv (#1171): 
+   * 
+   * * a column for each mapping declared on the structure (that isn't suppressed), headed by the mapping identity, 
+   *   followed by a column for the comments on the mappings, if any element has a comment for that mapping
+   * * the second row has the comment on the mapping declaration itself
+   * * then a row for every snapshot element, identified by element id, whether or not it has mappings, so tools can 
+   *   fill in the missing values
+   *   
+   * The values are as they are in the definitions - no splitting, and line breaks are retained
+   */
+  private void generateMappingsCsv(StructureDefinition sd, String path) throws IOException {
+    List<StructureDefinition.StructureDefinitionMappingComponent> maps = new ArrayList<>();
+    for (StructureDefinition.StructureDefinitionMappingComponent m : sd.getMappingList()) {
+      if (m.hasIdentity() && !ExtensionUtilities.readBoolExtension(m, ExtensionDefinitions.EXT_ED_SUPPRESS)) {
+        maps.add(m);
+      }
+    }
+    List<ElementDefinition> elements = sd.hasSnapshot() ? sd.getSnapshot().getElementList() : sd.getDifferential().getElementList();
+    Set<String> commented = new HashSet<>();
+    for (ElementDefinition ed : elements) {
+      for (ElementDefinition.ElementDefinitionMappingComponent em : ed.getMappingList()) {
+        if (em.hasIdentity() && em.hasComment()) {
+          commented.add(em.getIdentity());
+        }
+      }
+    }
+
+    StringBuilder b = new StringBuilder();
+    List<String> cells = new ArrayList<>();
+    cells.add("Id");
+    for (StructureDefinition.StructureDefinitionMappingComponent m : maps) {
+      cells.add(m.getIdentity());
+      if (commented.contains(m.getIdentity())) {
+        cells.add(m.getIdentity()+" comments");
+      }
+    }
+    addCsvRow(b, cells);
+
+    cells.clear();
+    cells.add("");
+    for (StructureDefinition.StructureDefinitionMappingComponent m : maps) {
+      cells.add(m.getComment());
+      if (commented.contains(m.getIdentity())) {
+        cells.add("");
+      }
+    }
+    addCsvRow(b, cells);
+
+    for (ElementDefinition ed : elements) {
+      cells.clear();
+      cells.add(ed.hasId() ? ed.getId() : ed.getPath());
+      for (StructureDefinition.StructureDefinitionMappingComponent m : maps) {
+        CommaSeparatedStringBuilder mb = new CommaSeparatedStringBuilder("\r\n");
+        CommaSeparatedStringBuilder cb = new CommaSeparatedStringBuilder("\r\n");
+        for (ElementDefinition.ElementDefinitionMappingComponent em : ed.getMappingList()) {
+          if (m.getIdentity().equals(em.getIdentity())) {
+            if (em.hasMap()) {
+              mb.append(em.getMap());
+            }
+            if (em.hasComment()) {
+              cb.append(em.getComment());
+            }
+          }
+        }
+        cells.add(mb.toString());
+        if (commented.contains(m.getIdentity())) {
+          cells.add(cb.toString());
+        }
+      }
+      addCsvRow(b, cells);
+    }
+    FileUtilities.stringToFile(b.toString(), path);
+  }
+
+  /**
+   * every cell is quoted, so that commas and line breaks in the values are kept as they are
+   */
+  private void addCsvRow(StringBuilder b, List<String> cells) {
+    boolean first = true;
+    for (String c : cells) {
+      if (first) {
+        first = false;
+      } else {
+        b.append(",");
+      }
+      b.append("\"");
+      if (c != null) {
+        b.append(c.replace("\"", "\"\""));
+      }
+      b.append("\"");
+    }
+    b.append("\r\n");
+  }
+
   private void generateSpreadsheetsStructureDefinition(FetchedFile f, FetchedResource r, StructureDefinition sd, Map<String, String> vars, boolean regen, String prefixForContainer) throws Exception {
     String sdPrefix = this.pf.newIg ? "StructureDefinition-" : "";
     if (wantGen(r, "csv")) {
       String path = Utilities.path(this.pf.tempDir, sdPrefix + r.getId()+".csv");
       f.getOutputNames().add(path);
       ProfileUtilities pu = new ProfileUtilities(this.pf.context, this.pf.errors, this.pf.igpkp);
-      try (FileOutputStream out = new FileOutputStream(path)) {
+      try (FileOutputStream out = ManagedFileAccess.outStream(path)) {
         pu.generateCsv(out, sd, true);
       }
       addToAllProfilesCsv(pu, sd);
+      if (sd.getDerivation() == StructureDefinition.TypeDerivationRule.CONSTRAINT || sd.getKind() == StructureDefinition.StructureDefinitionKind.LOGICAL) {
+        String mpath = Utilities.path(this.pf.tempDir, sdPrefix + r.getId()+"-mappings.csv");
+        f.getOutputNames().add(mpath);
+        generateMappingsCsv(sd, mpath);
+      }
     }
     if (wantGen(r, "xlsx")) {
       lapsed(null);
@@ -2071,13 +2296,13 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       f.getOutputNames().add(path);
       byte[] xlsx = spreadsheetPrefetcher == null ? null : spreadsheetPrefetcher.take(r);
       if (xlsx != null) {
-        try (FileOutputStream out = new FileOutputStream(path)) {
+        try (FileOutputStream out = ManagedFileAccess.outStream(path)) {
           out.write(xlsx);
         }
       } else {
         StructureDefinitionSpreadsheetGenerator sdg = new ProfileSpreadsheetGenerator(this.pf.context, true, anyMustSupport(sd), pf.rendererFactory, columnWidths());
         sdg.renderStructureDefinition(sd, false);
-        try (FileOutputStream out = new FileOutputStream(path)) {
+        try (FileOutputStream out = ManagedFileAccess.outStream(path)) {
           sdg.finish(out);
         }
       }
@@ -2088,7 +2313,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     if (!regen && sd.getDerivation() == StructureDefinition.TypeDerivationRule.CONSTRAINT && wantGen(r, "sch")) {
       String path = Utilities.path(this.pf.tempDir, sdPrefix + r.getId()+".sch");
       f.getOutputNames().add(path);
-      try (FileOutputStream out = new FileOutputStream(path)) {
+      try (FileOutputStream out = ManagedFileAccess.outStream(path)) {
         new ProfileUtilities(this.pf.context, this.pf.errors, this.pf.igpkp).generateSchematrons(out, sd);
       }
       addFileToNpm(NPMPackageGenerator.Category.SCHEMATRON, sdPrefix + r.getId()+".sch", FileUtilities.fileToBytes(Utilities.path(this.pf.tempDir, sdPrefix + r.getId()+".sch")));
@@ -2114,7 +2339,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
   private void addToAllProfilesCsv(ProfileUtilities pu, StructureDefinition sd) throws Exception {
     if (this.pf.allProfilesCsv == null) {
-      this.pf.allProfilesCsv = new  org.hl7.fhir.services.utilities.CSVWriter(new FileOutputStream(Utilities.path(this.pf.tempDir, "all-profiles.csv")), this.pf.context, true);
+      this.pf.allProfilesCsv = new  org.hl7.fhir.services.utilities.CSVWriter(ManagedFileAccess.outStream(Utilities.path(this.pf.tempDir, "all-profiles.csv")), this.pf.context, true);
       this.pf.otherFilesRun.add(Utilities.path(this.pf.tempDir, "all-profiles.csv"));
 
     }
@@ -2455,6 +2680,22 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       long start = System.currentTimeMillis();
          fragment("StructureDefinition-"+prefixForContainer+sd.getId()+"-maps", sdr.mappings(this.pf.igpkp.getDefinitionsName(r), this.pf.otherFilesRun), f.getOutputNames(), r, vars, null, start, "maps", "StructureDefinition", lang);
     }
+    if (wantGen(r, "maps-classic")) {
+      long start = System.currentTimeMillis();
+      fragment("StructureDefinition-"+prefixForContainer+sd.getId()+"-maps-classic", sdr.mappingsClassic(false, false), f.getOutputNames(), r, vars, null, start, "maps-classic", "StructureDefinition", lang);
+    }
+    if (wantGen(r, "maps-classic-all")) {
+      long start = System.currentTimeMillis();
+      fragment("StructureDefinition-"+prefixForContainer+sd.getId()+"-maps-classic-all", sdr.mappingsClassic(true, false), f.getOutputNames(), r, vars, null, start, "maps-classic-all", "StructureDefinition", lang);
+    }
+    if (wantGen(r, "maps-classic-diff")) {
+      long start = System.currentTimeMillis();
+      fragment("StructureDefinition-"+prefixForContainer+sd.getId()+"-maps-classic-diff", sdr.mappingsClassic(false, true), f.getOutputNames(), r, vars, null, start, "maps-classic-diff", "StructureDefinition", lang);
+    }
+    if (wantGen(r, "maps-classic-diff-all")) {
+      long start = System.currentTimeMillis();
+      fragment("StructureDefinition-"+prefixForContainer+sd.getId()+"-maps-classic-diff-all", sdr.mappingsClassic(true, true), f.getOutputNames(), r, vars, null, start, "maps-classic-diff-all", "StructureDefinition", lang);
+    }
     if (wantGen(r, "xref")) {
       long start = System.currentTimeMillis();
       fragment("StructureDefinition-"+prefixForContainer+sd.getId()+"-sd-xref", sdr.references(lang, lrc), f.getOutputNames(), r, vars, null, start, "xref", "StructureDefinition", lang);
@@ -2554,6 +2795,18 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     }
   }
 
+  /**
+   * The link resolver for the XML, JSON and Turtle HTML renderings of an instance, or null when the
+   * IG parameter 'instance-hyperlinks' says the rendering of this instance has no links
+   */
+  private ParserBase.ILinkResolver instanceLinkResolver(FetchedResource r) {
+    switch (pf.instanceHyperlinks) {
+    case NO: return null;
+    case EXAMPLES_ONLY: return r.isExample() ? pf.igpkp : null;
+    default: return pf.igpkp;
+    }
+  }
+
   private boolean wantGen(FetchedResource r, String code) {
     if (pf.wantGenParams.containsKey(code)) {
       Boolean genParam = pf.wantGenParams.get(code);
@@ -2621,6 +2874,15 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       long start = System.currentTimeMillis();
       fragment(cr.fhirType()+"-"+prefixForContainer+cr.getId()+"-summary-table", smr.summaryTable(r, wantGen(r, "xml"), wantGen(r, "json"), wantGen(r, "ttl"), this.pf.igpkp.summaryRows()), f.getOutputNames(), r, vars, null, start, "summary-table", "Canonical", lang);
     }
+  }
+
+  private void generateOutputsNamingSystem(FetchedFile f, FetchedResource r, NamingSystem ns, Map<String,String> vars, String prefixForContainer, RenderingContext lrc, String lang) throws Exception {
+    generateOutputsCanonical(f, r, ns, vars, prefixForContainer, lrc, lang);
+    NamingSystemRenderer nsr = new NamingSystemRenderer(this.pf.context, this.pf.specPath, ns, this.pf.igpkp, this.pf.specMaps, pageTargets(), this.pf.markdownEngine, this.pf.packge, lrc, this.pf.versionToAnnotate, this.pf.relatedIGs, this);
+    nsr.setFileList(this.pf.fileList);
+    // always generated (empty unless kind = codesystem), so templates can include it unconditionally (#1187)
+    long start = System.currentTimeMillis();
+    fragment("NamingSystem-"+prefixForContainer+ns.getId()+"-xref", nsr.xref(), f.getOutputNames(), r, vars, null, start, "xref", "NamingSystem", lang);
   }
 
   private void generateOutputsLibrary(FetchedFile f, FetchedResource r, Library lib, Map<String,String> vars, String prefixForContainer, RenderingContext lrc, String lang) throws Exception {
@@ -3005,6 +3267,10 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       }
     }
 
+    if (activeContentStops()) {
+      // the content security policy that the template puts first in every page's <head> (see PageScriptPolicy)
+      data.add("csp", PageScriptPolicy.CONTENT_SECURITY_POLICY);
+    }
     JsonObject ig = new JsonObject();
     data.add("ig", ig);
     ig.add("id", pf.publishedIg.getId());
@@ -3076,6 +3342,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     ig.add("date", pf.publishedIg.getDateElement().asStringValue());
     ig.add("description", preProcessMarkdown(pf.publishedIg.getDescription()));
     addTranslationsToJson(ig, "description", pf.publishedIg.getDescriptionElement(), false);
+    addArtifactDescriptionsHtml(ig);
 
     if (pf.context.getTxClientManager() != null && pf.context.getTxClientManager().getMaster() != null) {
       ig.add("tx-server", pf.context.getTxClientManager().getMaster().getAddress());
@@ -3105,7 +3372,9 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       related.add(rig.getCode(), o);
       o.add("id", rig.getId());
       o.add("link", rig.getWebLocation());
-      o.add("homepage", rig.getWebLocation().startsWith("file:") ? Utilities.pathURL(rig.getWebLocation(), "index.html") : rig.getWebLocation());
+      if (rig.getWebLocation() != null) {
+        o.add("homepage", rig.getWebLocation().startsWith("file:") ? Utilities.pathURL(rig.getWebLocation(), "index.html") : rig.getWebLocation());
+      }
       o.add("canonical", rig.getCanonical());
       o.add("title", rig.getTitle());
       o.add("version", rig.getVersion());
@@ -3114,6 +3383,57 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     FileUtilities.stringToFile(json, Utilities.path(pf.tempDir, "_data", "related.json"));
   }
 
+
+  /**
+   * Markdown that scripts in the template insert into pages in the browser (e.g. the artifacts table) is
+   * rendered here, as html with nothing active in it, because HTMLInspector never sees what those scripts
+   * insert, and Jekyll's markdownify (kramdown) turns plain markdown into links to javascript: and event
+   * handlers ({: onclick=...}). Adds name (the base language) and name+"lang" (each language)
+   */
+  private void addSafeHtmlToJson(JsonObject item, String name, PrimitiveType<?> element) throws Exception {
+    item.add(name, safeHtml(element.getValue() == null ? null : element.primitiveValue()));
+    JsonObject ph = item.forceObject(name+"lang");
+    for (String l : allLangs()) {
+      ph.add(l, safeHtml(pf.langUtils.getTranslationOrBase(element, l)));
+    }
+  }
+
+  private String safeHtml(String md) throws Exception {
+    if (Utilities.noString(md)) {
+      return "";
+    }
+    return MarkDownProcessor.markdownToSafeHtml(preProcessMarkdown(md));
+  }
+
+  /**
+   * the descriptions in the IG's own definition (groupings, and resources, which the artifacts table falls back to),
+   * rendered by safeHtml: artifactDescriptionsHtml.groupings[id] and .resources[ref], each {src, lang...}
+   */
+  private void addArtifactDescriptionsHtml(JsonObject ig) throws Exception {
+    JsonObject adh = ig.forceObject("artifactDescriptionsHtml");
+    JsonObject groupings = adh.forceObject("groupings");
+    JsonObject resources = adh.forceObject("resources");
+    if (!pf.publishedIg.hasDefinition()) {
+      return;
+    }
+    for (ImplementationGuide.ImplementationGuideDefinitionGroupingComponent g : pf.publishedIg.getDefinition().getGroupingList()) {
+      if (g.hasId() && g.hasDescription()) {
+        addSafeHtmlTranslations(groupings.forceObject(g.getId()), g.getDescriptionElement());
+      }
+    }
+    for (ImplementationGuide.ImplementationGuideDefinitionResourceComponent r : pf.publishedIg.getDefinition().getResourceList()) {
+      if (r.hasReference() && r.getReference().hasReference() && r.hasDescription()) {
+        addSafeHtmlTranslations(resources.forceObject(r.getReference().getReference()), r.getDescriptionElement());
+      }
+    }
+  }
+
+  private void addSafeHtmlTranslations(JsonObject obj, PrimitiveType<?> element) throws Exception {
+    obj.add("src", safeHtml(element.primitiveValue()));
+    for (String l : allLangs()) {
+      obj.add(l, safeHtml(pf.langUtils.getTranslationOrBase(element, l)));
+    }
+  }
 
   private void addTranslationsToJson(JsonObject item, String name, PrimitiveType<?> element, boolean preprocess) throws Exception {
     JsonObject ph = item.forceObject(name+"lang");
@@ -3136,7 +3456,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         PublisherProvider pprov = new PublisherProvider(pf.context, pf.npmList, pf.fileList, pf.igpkp.getCanonical());
         runner.setProvider(pprov);
         runner.setStorage(new StorageSqlite3(db.getConnection()));
-        JsonObject vd = org.hl7.fhir.utilities.json.parser.JsonParser.parseObject(new File(Utilities.path(FileUtilities.getDirectoryForFile(settings.getConfigFile()), vdn)));
+        JsonObject vd = org.hl7.fhir.utilities.json.parser.JsonParser.parseObject(ManagedFileAccess.file(Utilities.path(FileUtilities.getDirectoryForFile(settings.getConfigFile()), vdn)));
         pprov.inspect(vd);
         runner.execute(vd);
         captureIssues(vdn, runner.getIssues());
@@ -3166,12 +3486,12 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
 
   private String getGitStatus() throws IOException {
-    File gitDir = new File(FileUtilities.getDirectoryForFile(settings.getConfigFile()));
+    File gitDir = ManagedFileAccess.file(FileUtilities.getDirectoryForFile(settings.getConfigFile()));
     return GitUtilities.getGitStatus(gitDir);
   }
 
   private String getGitSource() throws IOException {
-    File gitDir = new File(FileUtilities.getDirectoryForFile(settings.getConfigFile()));
+    File gitDir = ManagedFileAccess.file(FileUtilities.getDirectoryForFile(settings.getConfigFile()));
     return GitUtilities.getGitSource(gitDir);
   }
 
@@ -3236,7 +3556,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     ObservationSummarySpreadsheetGenerator vsg = new ObservationSummarySpreadsheetGenerator(pf.context, pf.rendererFactory);
     pf.otherFilesRun.add(path);
     vsg.generate(cvr.getObservations());
-    try (FileOutputStream out = new FileOutputStream(path)) {
+    try (FileOutputStream out = ManagedFileAccess.outStream(path)) {
       vsg.finish(out);
     }
     start = System.currentTimeMillis();
@@ -3756,7 +4076,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
   }
 
   private void cleanOutput(String folder) throws IOException {
-    for (File f : new File(folder).listFiles()) {
+    for (File f : ManagedFileAccess.file(folder).listFiles()) {
       cleanOutputFile(f);
     }
   }
@@ -3773,17 +4093,27 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
   }
 
   void templateBeforeGenerate() throws IOException, FHIRException {
+    renderImageSources();
     if (pf.template != null) {
       logMessage("Run Template");
       TimeTracker.Session tts = pf.tt.start("template");
       List<String> newFileList = new ArrayList<String>();
       checkOutcomes(pf.template.beforeGenerateEvent(pf.context, pf.publishedIg, pf.tempDir, pf.otherFilesRun, newFileList, allLangs()));
+      if (pf.template.getIgnoredJekyllConfig() != null) {
+        noteTemplateJekyllConfig(pf.template.getIgnoredJekyllConfig());
+      }
       // the fetched paths are canonical, and tempDir may not be (a symlink, or an 8.3 short name on Windows)
       String canonicalTempDir = new File(this.pf.tempDir).getCanonicalPath();
       for (String newFile: newFileList) {
         if (!newFile.isEmpty()) {
           try {
-            FetchedFile f = this.pf.fetcher.fetch(Utilities.path(this.pf.repoRoot, newFile));
+            String fn = Utilities.path(this.pf.repoRoot, newFile);
+            if (isPublisherOutput(fn)) {
+              // the template says it made a file the publisher made (e.g. the svgs rendered from path-image-source,
+              // which older templates list because they used to render them): it's an output, not a source page
+              continue;
+            }
+            FetchedFile f = this.pf.fetcher.fetch(fn);
             String dir = FileUtilities.getDirectoryForFile(f.getPath());
             String relative = canonicalTempDir.length() > dir.length() ? "" : dir.substring(canonicalTempDir.length());
             if (relative.length() > 0)
@@ -3806,6 +4136,45 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     cleanUpExtensions(pf.publishedIg);
   }
 
+
+  /** whether the publisher has already generated this file in this run (allOutputs holds lower case paths) */
+  private boolean isPublisherOutput(String path) throws IOException {
+    return pf.allOutputs.contains(path.toLowerCase()) || pf.allOutputs.contains(new File(path).getCanonicalPath().toLowerCase());
+  }
+
+  /**
+   * The diagram sources in the path-image-source folders, rendered to svg in _includes, where the template used to put
+   * them (see ImageSourceRenderer). Before the template runs, as the template's script used to do it then
+   */
+  private void renderImageSources() throws IOException {
+    if (pf.imageSourceDirs.isEmpty()) {
+      return;
+    }
+    logMessage("Render Image Sources");
+    List<ImageSourceRenderer.ImageIssue> issues = new ArrayList<>();
+    List<ImageSourceRenderer.RenderedImage> images = new ImageSourceRenderer().render(pf.imageSourceDirs, issues);
+    Map<String, ImageSourceRenderer.RenderedImage> done = new HashMap<>();
+    for (ImageSourceRenderer.RenderedImage image : images) {
+      ImageSourceRenderer.RenderedImage prior = done.get(image.getName().toLowerCase());
+      if (prior != null) {
+        pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.BUSINESSRULE, imageSourcePath(image.getSource()),
+            "The image "+image.getName()+" is produced by "+imageSourcePath(prior.getSource())+" as well, so this one has been ignored", ValidationMessage.IssueSeverity.WARNING));
+      } else {
+        done.put(image.getName().toLowerCase(), image);
+        checkMakeFile(image.getContent(), Utilities.path(pf.tempDir, "_includes", image.getName()), pf.otherFilesRun);
+      }
+    }
+    for (ImageSourceRenderer.ImageIssue issue : issues) {
+      pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.INVALID, issue.getLine(), 0, imageSourcePath(issue.getSource()),
+          issue.getMessage(), ValidationMessage.IssueSeverity.ERROR));
+    }
+    logDebugMessage(LogCategory.PROGRESS, "Rendered "+done.size()+" images");
+  }
+
+  private String imageSourcePath(File source) {
+    String s = FileUtilities.getRelativePath(pf.rootDir, source.getAbsolutePath());
+    return Utilities.noString(s) ? source.getName() : s;
+  }
 
   private void genBasePages() throws IOException, Exception {
     String json;
@@ -3844,6 +4213,13 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
   }
 
 
+  /**
+   * Page content can use {{root-path}} to refer to files at the root of the IG output (package.tgz, full-ig.zip,
+   * comparisons etc.) without caring whether the page ends up in a language folder or not
+   */
+  private static final String ROOT_PATH_LANG = "{% assign root-path = '../' %}";
+  private static final String ROOT_PATH_ROOT = "{% assign root-path = '' %}";
+
   private void applyPageTemplate(String htmlTemplate, String mdTemplate, ImplementationGuide.ImplementationGuideDefinitionPageComponent page) throws Exception {
     String p = page.getName();
     String sourceName = null;
@@ -3869,7 +4245,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
           checkMakeFile(makeLangRedirect(p), targetPath, f.getOutputNames());
         }
         for (String l : allLangs()) {
-          String s = "---\r\n---\r\n{% include " + template + " lang='" + l + "' %}";
+          String s = "---\r\n---\r\n" + ROOT_PATH_LANG + "{% include " + template + " lang='" + l + "' %}";
           targetPath = Utilities.path(this.pf.tempDir, l, p);
           FileUtilities.stringToFile(s, targetPath);
           if (f==null) { // toc.xml
@@ -3879,7 +4255,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
           }
         }
       } else {
-        String s = "---\r\n---\r\n{% include " + template + " %}";
+        String s = "---\r\n---\r\n" + ROOT_PATH_ROOT + "{% include " + template + " %}";
         String targetPath = Utilities.path(this.pf.tempDir, p);
         FileUtilities.stringToFile(s, targetPath);
         if (f==null) { // toc.xml
@@ -3934,9 +4310,9 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     // lloyd check
     if (page.hasPage() && !label.equals("0"))
       if (last)
-        s = s + "<img onClick=\"tableRowAction(this)\" src=\"tbl_vjoin_end-open.png\" alt=\"\" style=\"background-color: inherit\" class=\"hierarchy\"/>";
+        s = s + "<img data-fhir-action=\"ht-row\" src=\"tbl_vjoin_end-open.png\" alt=\"\" style=\"background-color: inherit\" class=\"hierarchy\"/>";
       else
-        s = s + "<img onClick=\"tableRowAction(this)\" src=\"tbl_vjoin-open.png\" alt=\"\" style=\"background-color: inherit\" class=\"hierarchy\"/>";
+        s = s + "<img data-fhir-action=\"ht-row\" src=\"tbl_vjoin-open.png\" alt=\"\" style=\"background-color: inherit\" class=\"hierarchy\"/>";
     if (page.hasPage())
       s = s + "<img style=\"background-color:inherit\" alt=\"\" class=\"hierarchy\" src=\"icon_page-child.gif\"/>";
     else
@@ -3974,19 +4350,14 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
   private byte[] makeLangRedirect(String p) {
     StringBuilder b  = new StringBuilder();
-    b.append("<html lang=\"en\"><title>Redirect File</title><body>\r\n");
-    b.append("<!--ReleaseHeader--><p id=\"publish-box\">Publish Box goes here</p><!--EndReleaseHeader-->\r\n");
-    b.append("<script type=\"text/javascript\">\r\n");
-    b.append("// "+ HierarchicalTableGenerator.uuid+"\r\n");
-    b.append("langs=[");
-    boolean first = true;
+    // lang-redirects.js reads the languages from the body (no inline scripts)
+    List<String> codes = new ArrayList<>();
     for (String l : allLangs()) {
-      if (!first)
-        b.append(",");
-      first = false;
-      b.append("\""+l+"\"");
+      codes.add(l);
     }
-    b.append("]\r\n</script>\r\n");
+    // the content security policy first, as in every page (on the ci-build; see PageScriptPolicy)
+    b.append("<html lang=\"en\"><head>{% if site.data.fhir.csp %}<meta http-equiv=\"Content-Security-Policy\" content=\"{{site.data.fhir.csp | escape}}\"/>{% endif %}<title>Redirect File</title></head><body data-langs=\""+Utilities.escapeXml(String.join(",", codes))+"\">\r\n");
+    b.append("<!--ReleaseHeader--><p id=\"publish-box\">Publish Box goes here</p><!--EndReleaseHeader-->\r\n");
     b.append("<script type=\"text/javascript\" src=\"{{site.data.info.assets}}assets/js/lang-redirects.js\"></script>\r\n"
             + "</body></html>\r\n");
     return ("---\r\n---\r\n"+b.toString()).getBytes(StandardCharsets.UTF_8);
@@ -4128,24 +4499,24 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
     for (String pagesDir: pf.pagesDirs) {
       String contentFile = pagesDir + File.separator + "_includes" + File.separator + baseUrl + "-intro.xml";
-      if (new File(contentFile).exists()) {
+      if (ManagedFileAccess.file(contentFile).exists()) {
         registerSubPageFile(jsonPage, url, "intro", baseUrl+"-intro.xml");
         registerSubPageFile(jsonPage, url, "intro-type", "xml");
       } else {
         contentFile = pagesDir + File.separator + "_includes" + File.separator + baseUrl + "-intro.md";
-        if (new File(contentFile).exists()) {
+        if (ManagedFileAccess.file(contentFile).exists()) {
           registerSubPageFile(jsonPage, url, "intro", baseUrl+"-intro.md");
           registerSubPageFile(jsonPage, url, "intro-type", "md");
         }
       }
 
       contentFile = pagesDir + File.separator + "_includes" + File.separator + baseUrl + "-notes.xml";
-      if (new File(contentFile).exists()) {
+      if (ManagedFileAccess.file(contentFile).exists()) {
         registerSubPageFile(jsonPage, url, "notes", baseUrl+"-notes.xml");
         registerSubPageFile(jsonPage, url, "notes-type", "xml");
       } else {
         contentFile = pagesDir + File.separator + "_includes" + File.separator + baseUrl + "-notes.md";
-        if (new File(contentFile).exists()) {
+        if (ManagedFileAccess.file(contentFile).exists()) {
           registerSubPageFile(jsonPage, url, "notes", baseUrl+"-notes.md");
           registerSubPageFile(jsonPage, url, "notes-type", "md");
         }
@@ -4162,24 +4533,24 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       }
       baseFile = baseFile + baseUrl;
       String contentFile = baseFile + "-intro.xml";
-      if (new File(contentFile).exists()) {
+      if (ManagedFileAccess.file(contentFile).exists()) {
         registerSubPageFile(jsonPage, url, "intro", baseUrl+"-intro.xml");
         registerSubPageFile(jsonPage, url, "intro-type", "xml");
       } else {
         contentFile = baseFile + "-intro.md";
-        if (new File(contentFile).exists()) {
+        if (ManagedFileAccess.file(contentFile).exists()) {
           registerSubPageFile(jsonPage, url, "intro", baseUrl+"-intro.md");
           registerSubPageFile(jsonPage, url, "intro-type", "md");
         }
       }
 
       contentFile = baseFile + "-notes.xml";
-      if (new File(contentFile).exists()) {
+      if (ManagedFileAccess.file(contentFile).exists()) {
         registerSubPageFile(jsonPage, url, "notes", baseUrl+"-notes.xml");
         registerSubPageFile(jsonPage, url, "notes-type", "xml");
       } else {
         contentFile = baseFile + "-notes.md";
-        if (new File(contentFile).exists()) {
+        if (ManagedFileAccess.file(contentFile).exists()) {
           registerSubPageFile(jsonPage, url, "notes", baseUrl+"-notes.md");
           registerSubPageFile(jsonPage, url, "notes-type", "md");
         }
@@ -4297,10 +4668,11 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
   private void fixSearchForm() throws IOException {
 
     String sfn = Utilities.path(pf.tempDir, "searchform.html");
-    if (new File(sfn).exists() ) {
+    if (ManagedFileAccess.file(sfn).exists() ) {
       String sf = FileUtilities.fileToString(sfn);
-      sf = sf.replace("{{title}}", pf.publishedIg.present());
-      sf = sf.replace("{{url}}", targetUrl());
+      // escaped: the title comes from the IG (templates should make searchform.html a Jekyll page that escapes it instead)
+      sf = sf.replace("{{title}}", Utilities.escapeXml(pf.publishedIg.present()));
+      sf = sf.replace("{{url}}", Utilities.escapeXml(targetUrl()));
       FileUtilities.stringToFile(sf, sfn);
     }
   }
@@ -4312,7 +4684,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     if (settings.isGenerationOff()) {
       File out = new File(pf.outputDir).getAbsoluteFile();
       // in watch mode the output folder is in temp: it isn't copied into itself
-      FileUtils.copyDirectory(new File(pf.tempDir), out, f -> !f.getAbsoluteFile().equals(out));
+      FileUtils.copyDirectory(ManagedFileAccess.file(pf.tempDir), out, f -> !f.getAbsoluteFile().equals(out));
       return true;
     }
     return runJekyll();
@@ -4374,6 +4746,18 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     }
   }
 
+  /**
+   * The only configuration jekyll is given (see runJekyll()): the kramdown settings the templates used to provide in
+   * their own _config.yml, and nothing else
+   */
+  static final String JEKYLL_CONFIG = "# written by the IG publisher: the only configuration jekyll reads. A _config.yml from the template or the IG isn't used\n"
+      + "kramdown:\n"
+      + "  toc_levels: 1..3\n"
+      + "  smart_quotes: [\"apos\", \"apos\", \"quot\", \"quot\"]\n"
+      + "  typographic_symbols:\n"
+      + "    \"laquo\": \"<<\"\n"
+      + "    \"raquo\": \">>\"\n";
+
   private boolean runJekyll() throws IOException, InterruptedException {
     TimeTracker.Session tts = pf.tt.start("jekyll");
 
@@ -4386,15 +4770,42 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     ExecuteWatchdog watchdog = new ExecuteWatchdog(pf.jekyllTimeout);
     exec.setWatchdog(watchdog);
 
+    // jekyll runs over content that comes from the IG and the template, so it must not be able to run ruby from it:
+    // * --safe turns off _plugins/ and plugins_dir
+    // * the configuration is the publisher's own, and the only one jekyll reads (--config): even in safe mode, jekyll's
+    //   configuration can run ruby (kramdown's template option is an ERB template, kramdown's input option is passed to
+    //   require, and so are plugins that are also in whitelist). A _config.yml from the template or the IG is never
+    //   copied here (see PublisherBase.isJekyllConfigFile)
+    // * --source on the command line, because a configuration could otherwise nominate another folder (e.g. /) to publish
+    // * a Gemfile in the folder is evaluated (ruby) whether or not jekyll is in safe mode: JEKYLL_NO_BUNDLER_REQUIRE stops that
+    // there's no use for a Gemfile where jekyll runs, and bundler evaluates one (it's ruby): refuse rather than rely on the environment
+    String[] names = ManagedFileAccess.file(pf.tempDir).list();
+    if (names != null) {
+      for (String n : names) {
+        if (n.equalsIgnoreCase("Gemfile") || n.equalsIgnoreCase("gems.rb")) {
+          throw new FHIRException("Jekyll will not be run: there is a "+n+" in "+pf.tempDir+". Remove it from the IG source (or the template) that put it there");
+        }
+      }
+    }
+    File ownConfig = ManagedFileAccess.createTempFile("jekyll-publisher-", ".yml");
+    ownConfig.deleteOnExit();
+    FileUtilities.stringToFile(JEKYLL_CONFIG, ownConfig.getAbsolutePath());
+    String configFiles = ownConfig.getAbsolutePath();
+    Map<String, String> env = new HashMap<>(System.getenv());
+    env.put("JEKYLL_NO_BUNDLER_REQUIRE", "true");
+    env.remove("BUNDLE_GEMFILE");
+    String jekyllArgs = "build --safe --source \""+pf.tempDir+"\" --config \""+configFiles+"\" --destination \""+ pf.outputDir +"\"";
     try {
-      log("Run jekyll: "+ settings.jekyllCommand +" build --destination \""+ pf.outputDir +"\" (in folder "+ pf.tempDir +")");
+      log("Run jekyll: "+ settings.jekyllCommand +" "+jekyllArgs+" (in folder "+ pf.tempDir +")");
       if (SystemUtils.IS_OS_WINDOWS) {
         log("Due to a known issue, Jekyll errors are lost between Java and Ruby in windows systems.");
         log("If the build process hangs at this point, you have to go to a");
-        log("command prompt, and then run these two commands:");
+        log("command prompt, and then run these commands:");
         log("");
         log("cd "+ pf.tempDir);
-        log(settings.jekyllCommand +" build --destination \""+ pf.outputDir +"\"");
+        log("set JEKYLL_NO_BUNDLER_REQUIRE=true");
+        log("set NoDefaultCurrentDirectoryInExePath=1");
+        log(settings.jekyllCommand +" "+jekyllArgs);
         log("");
         log("and then investigate why Jekyll has failed");
       }
@@ -4407,28 +4818,47 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
                 .addArgument( "/C")
                 .addArgument(settings.jekyllCommand)
                 .addArgument("build")
+                .addArgument("--safe")
+                .addArgument("--source")
+                .addArgument("\"" + pf.tempDir + "\"")
+                .addArgument("--config")
+                .addArgument("\"" + configFiles + "\"")
                 .addArgument("--destination")
                 .addArgument(enclosedOutputDir);
-        exec.execute(commandLine);
+        exec.execute(commandLine, PublisherUtils.noCurrentFolderLookup(env));
       } else if (FhirSettings.hasRubyPath()) {
-        ProcessBuilder processBuilder = new ProcessBuilder(new String("bash -c "+ settings.jekyllCommand));
-        Map<String, String> env = processBuilder.environment();
-        Map<String, String> vars = new HashMap<>();
-        vars.putAll(env);
+        Map<String, String> vars = new HashMap<>(env);
         String path = FhirSettings.getRubyPath()+":"+env.get("PATH");
         vars.put("PATH", path);
         if (FhirSettings.getGemPath() != null) {
           vars.put("GEM_PATH", FhirSettings.getGemPath());
         }
-        CommandLine commandLine = new CommandLine("bash").addArgument("-c").addArgument(settings.jekyllCommand +" build --destination "+ pf.outputDir, false);
+        // bash is only here so that jekyll is found on the PATH set above. The arguments go to bash separately - "$0" is
+        // the command and "$@" the rest - never as part of the script, because the shell would read anything in them:
+        // the IG chooses the folders (path-temp, path-output), so a folder name like temp/$(...) would run a command
+        CommandLine commandLine = new CommandLine("bash").addArgument("-c").addArgument("exec \"$0\" \"$@\"", false)
+            .addArgument(settings.jekyllCommand, false)
+            .addArgument("build", false)
+            .addArgument("--safe", false)
+            .addArgument("--source", false)
+            .addArgument(pf.tempDir, false)
+            .addArgument("--config", false)
+            .addArgument(configFiles, false)
+            .addArgument("--destination", false)
+            .addArgument(pf.outputDir, false);
         exec.execute(commandLine, vars);
       } else {
         final String enclosedOutputDir = "\"" + pf.outputDir + "\"";
         final CommandLine commandLine = new CommandLine(settings.jekyllCommand)
                 .addArgument("build")
+                .addArgument("--safe")
+                .addArgument("--source")
+                .addArgument("\"" + pf.tempDir + "\"")
+                .addArgument("--config")
+                .addArgument("\"" + configFiles + "\"")
                 .addArgument("--destination")
                 .addArgument(enclosedOutputDir);
-        exec.execute(commandLine);
+        exec.execute(commandLine, env);
       }
       tts.end();
     } catch (IOException ioex) {
@@ -4507,12 +4937,12 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         map.path(u, this.pf.igpkp.getLinkFor(r, true));
       }
     }
-    for (String s : new File(pf.outputDir).list()) {
+    for (String s : ManagedFileAccess.file(pf.outputDir).list()) {
       if (s.endsWith(".html")) {
         map.target(s);
       }
     }
-    File df = File.createTempFile("fhir", "tmp");
+    File df = ManagedFileAccess.createTempFile("fhir", "tmp");
     df.deleteOnExit();
     map.save(df.getCanonicalPath());
     return df;
@@ -4531,7 +4961,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     generateExpansions();
     generateValidationPack(df.getCanonicalPath());
     // Create an IG-specific named igpack to make is easy to grab the igpacks for multiple igs without the names colliding (Talk to Lloyd before removing this)
-    FileUtils.copyFile(new File(Utilities.path(pf.outputDir, "validator.pack")),new File(Utilities.path(pf.outputDir, "validator-" + pf.sourceIg.getId() + ".pack")));
+    FileUtils.copyFile(ManagedFileAccess.file(Utilities.path(pf.outputDir, "validator.pack")),ManagedFileAccess.file(Utilities.path(pf.outputDir, "validator-" + pf.sourceIg.getId() + ".pack")));
     generateCsvZip();
     generateExcelZip();
     generateSchematronsZip();
@@ -4539,7 +4969,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
 
   private String makeTempZip(String ext) throws IOException {
-    File tmp = File.createTempFile("fhir", "zip");
+    File tmp = ManagedFileAccess.createTempFile("fhir", "zip");
     tmp.deleteOnExit();
     if (generateZipByExtension(tmp.getCanonicalPath(), ext)) {
       return tmp.getCanonicalPath();
@@ -4550,7 +4980,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
   private boolean generateZipByExtension(String path, String ext) throws IOException {
     Set<String> files = new HashSet<String>();
-    for (String s : new File(pf.outputDir).list()) {
+    for (String s : ManagedFileAccess.file(pf.outputDir).list()) {
       if (s.endsWith(ext)) {
         files.add(s);
       }
@@ -4574,7 +5004,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         for (FetchedResource r : f.getResources()) {
           if (r.isExample()) {
             String fn = Utilities.path(this.pf.outputDir, r.fhirType()+"-"+r.getId()+"."+fmt.getExtension());
-            if (new File(fn).exists()) {
+            if (ManagedFileAccess.file(fn).exists()) {
               files.add(fn);
             }
           }
@@ -4611,10 +5041,10 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         exp.addEntry().setResource(vs).setFullUrl(vs.getUrl());
       }
 
-      try (FileOutputStream stream = new FileOutputStream(Utilities.path(pf.outputDir, "expansions.json"))) {
+      try (FileOutputStream stream = ManagedFileAccess.outStream(Utilities.path(pf.outputDir, "expansions.json"))) {
         new JsonParser(pf.context.getModelContext()).setOutputStyle(OutputStyle.PRETTY).compose(stream, exp);
       }
-      try (FileOutputStream stream = new FileOutputStream(Utilities.path(pf.outputDir, "expansions.xml"))) {
+      try (FileOutputStream stream = ManagedFileAccess.outStream(Utilities.path(pf.outputDir, "expansions.xml"))) {
         new XmlParser(pf.context.getModelContext()).setOutputStyle(OutputStyle.PRETTY).compose(stream, exp);
       }
       ZipGenerator zip = new ZipGenerator(Utilities.path(pf.outputDir, "expansions.json.zip"));
@@ -4837,7 +5267,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     String is = "[FHIR]\r\nversion="+version+"\r\n";
     IniFile ini = new IniFile(new ByteArrayInputStream(FileUtilities.stringToBytes(is)));
     ini.setStringProperty("IG", "version", version, null);
-    ini.setStringProperty("IG", "date",  new SimpleDateFormat("yyyyMMddhhmmssZ", new Locale("en", "US")).format(pf.getExecTime().getTime()), null);
+    ini.setStringProperty("IG", "date",  new SimpleDateFormat("yyyyMMddHHmmssZ", new Locale("en", "US")).format(pf.getExecTime().getTime()), null);
     ByteArrayOutputStream b = new ByteArrayOutputStream();
     ini.save(b);
     return b.toByteArray();
@@ -4989,7 +5419,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
   private void processDataSetContent(DataSetInformation t) throws FileNotFoundException, IOException {
     String src = Utilities.path(pf.rootDir, t.getConfig().asString("source"));
-    processDataSetFolder(new File(src), src);
+    processDataSetFolder(ManagedFileAccess.file(src), src);
   }
 
   private void processDataSetFolder(File dir, String t) throws FileNotFoundException, IOException {
@@ -5051,6 +5481,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       if (cr.hasDescription()) {
         item.add("description", preProcessMarkdown(cr.getDescription()));
         addTranslationsToJson(item, "description", cr.getDescriptionElement(), true);
+        addSafeHtmlToJson(item, "descriptionHtml", cr.getDescriptionElement());
       }
       if (cr.hasUseContext() && !containedCr) {
         List<String> contexts = new ArrayList<String>();
@@ -5103,7 +5534,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
           item.add("contexts", String.join(", ", contexts));
       }
       if (cr.hasJurisdiction() && !containedCr) {
-        File flagDir = new File(pf.tempDir + "/assets/images");
+        File flagDir = ManagedFileAccess.file(pf.tempDir + "/assets/images");
         if (!flagDir.exists())
           flagDir.mkdirs();
         JsonArray jNodes = new JsonArray();
@@ -5123,7 +5554,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
               } else if (cd.getSystem().equals("urn:iso:std:iso:3166")) {
                 String code = translateCountryCode(cd.getCode()).toLowerCase();
                 jNode.add("name", displayForCountryCode(cd.getCode()));
-                File flagFile = new File(pf.vsCache + "/" + code + ".svg");
+                File flagFile = ManagedFileAccess.file(pf.vsCache + "/" + code + ".svg");
                 if (!flagFile.exists() && !pf.ignoreFlags.contains(code)) {
                   URL url2 = URI.create("https://flagcdn.com/" + pf.shortCountryCode.get(code.toUpperCase()).toLowerCase() + ".svg").toURL();
                   try {
@@ -5142,7 +5573,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
                 String code = cd.getCode();
                 String[] codeParts = cd.getCode().split("-");
                 jNode.add("name", displayForStateCode(cd.getCode()) + " (" + displayForCountryCode(codeParts[0]) + ")");
-                File flagFile = new File(pf.vsCache + "/" + code + ".svg");
+                File flagFile = ManagedFileAccess.file(pf.vsCache + "/" + code + ".svg");
                 if (!flagFile.exists()) {
                   URL url = URI.create("http://flags.ox3.in/svg/" + codeParts[0].toLowerCase() + "/" + codeParts[1].toLowerCase() + ".svg").toURL();
                   try (InputStream in = url.openStream()) {
@@ -5167,7 +5598,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       if (pcr != null && pcr.hasStatus())
         item.add("status", pcr.getStatus().toCode());
       if (cr.hasPurpose())
-        item.add("purpose", ProfileUtilities.processRelativeUrls(cr.getPurpose(), "", pf.igpkp.specPath(), pf.context.getResourceNames(), pf.specMaps.get(0).listTargets(), pageTargets(), false));
+        item.add("purpose", pf.rc.getProfileUtilities().processRelativeUrls(cr.getPurpose(), "", pf.igpkp.specPath(), pf.context.getResourceNames(), pageTargets(), false));
 
       if (cr.hasCopyright()) {
         item.add("copyright", cr.getCopyright());
@@ -5234,7 +5665,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       if (info.getFmm() != null) {
         jo.add("fmm", info.getFmm());
       }
-      if (info.getSstatusSupport() != null) {
+      if (info.getFmmSupport() != null) {
         jo.add("fmm-support", info.getFmmSupport());
       }
       if (info.getStatus() != null && !jo.has("status")) {
@@ -5732,6 +6163,9 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
           break;
         case "ExampleScenario":
           generateOutputsExampleScenario(f, r, (ExampleScenario) res, vars, prefixForContainer, lrc, lang);
+          break;
+        case "NamingSystem":
+          generateOutputsNamingSystem(f, r, (NamingSystem) res, vars, prefixForContainer, lrc, lang);
           break;
         default:
           if (res instanceof CanonicalResource) {
@@ -6363,7 +6797,8 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       jp.compose(eNN, bsj, OutputStyle.PRETTY, this.pf.igpkp.getCanonical());
     }
     String path = Utilities.path(this.pf.tempDir, "_includes", r.fhirType()+"-"+r.getId()+".json");
-    FileUtilities.bytesToFile(bsj.toByteArray(), path);
+    // this is included raw by the templates (e.g. layout-ai), so any liquid-like text in the resource (e.g. "{% include x.svg %}" in documentation) must not be run by Jekyll
+    FileUtilities.stringToFile(wrapLiquid(new String(bsj.toByteArray(), StandardCharsets.UTF_8)), path);
     String pathEsc = Utilities.path(this.pf.tempDir, "_includes", r.fhirType()+"-"+r.getId()+".escaped.json");
     XmlEscaper.convert(path, pathEsc);
 
@@ -6846,8 +7281,8 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     String cnt = null;
     try {
       String args = arguments.trim();
-      File src = new File(Utilities.path(FileUtilities.getDirectoryForFile(this.settings.getConfigFile()), args.substring(0, args.indexOf(" ")).trim()));
-      File tsrc = new File(Utilities.path(FileUtilities.getDirectoryForFile(this.settings.getConfigFile()), args.substring(args.indexOf(" ")+1).trim()));
+      File src = ManagedFileAccess.file(Utilities.path(FileUtilities.getDirectoryForFile(this.settings.getConfigFile()), args.substring(0, args.indexOf(" ")).trim()));
+      File tsrc = ManagedFileAccess.file(Utilities.path(FileUtilities.getDirectoryForFile(this.settings.getConfigFile()), args.substring(args.indexOf(" ")+1).trim()));
 
       JsonObject json = org.hl7.fhir.utilities.json.parser.JsonParser.parseObject(src);
       LiquidEngine liquid = new LiquidEngine(this.pf.context, this.pf.rc.getServices());
@@ -7016,7 +7451,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       File ff = null;
       for (String ts : this.pf.translationSources) {
         if (Utilities.endsWithInList(ts, "/"+l, "\\"+l, "-"+l)) {
-          File t = new File(Utilities.path(this.pf.rootDir, ts, f.getLoadPath()));
+          File t = ManagedFileAccess.file(Utilities.path(this.pf.rootDir, ts, f.getLoadPath()));
           if (t.exists()) {
             ff = t;
             f.setTranslation(l, true);
@@ -7183,7 +7618,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     }
     FileUtilities.stringToFile(b.toString(), Utilities.path(pf.tempDir, name+".csv"));
     pf.otherFilesRun.add(Utilities.path(pf.tempDir, name+".csv"));
-    org.hl7.fhir.utilities.json.parser.JsonParser.compose(json, new File(Utilities.path(pf.tempDir, name+".json")), true);
+    org.hl7.fhir.utilities.json.parser.JsonParser.compose(json, ManagedFileAccess.file(Utilities.path(pf.tempDir, name+".json")), true);
     pf.otherFilesRun.add(Utilities.path(pf.tempDir, name+".json"));
   }
 
@@ -7295,7 +7730,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     }
     FileUtilities.stringToFile(b.toString(), Utilities.path(pf.tempDir, name+".csv"));
     pf.otherFilesRun.add(Utilities.path(pf.tempDir, name+".csv"));
-    org.hl7.fhir.utilities.json.parser.JsonParser.compose(json, new File(Utilities.path(pf.tempDir, name+".json")), true);
+    org.hl7.fhir.utilities.json.parser.JsonParser.compose(json, ManagedFileAccess.file(Utilities.path(pf.tempDir, name+".json")), true);
     pf.otherFilesRun.add(Utilities.path(pf.tempDir, name+".json"));
   }
 
@@ -7516,14 +7951,14 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 //      }
 
     if (e.getChildren("purpose").size() == 1) {
-      item.add("purpose", ProfileUtilities.processRelativeUrls(e.getNamedChildValueSingle("purpose"), "", pf.igpkp.specPath(), pf.context.getResourceNames(), pf.specMaps.get(0).listTargets(), pageTargets(), false));
+      item.add("purpose", pf.rc.getProfileUtilities().processRelativeUrls(e.getNamedChildValueSingle("purpose"), "", pf.igpkp.specPath(), pf.context.getResourceNames(), pageTargets(), false));
 //        addTranslationsToJson(item, "purpose", e.getNamedChild("purpose"), false);
     }
     if (e.getChildren("status").size() == 1) {
       item.add("status", e.getNamedChildValueSingle("status"));
     }
     if (e.getChildren("copyright").size() == 1) {
-      item.add("copyright", ProfileUtilities.processRelativeUrls(e.getNamedChildValueSingle("copyright"), "", pf.igpkp.specPath(), pf.context.getResourceNames(), pf.specMaps.get(0).listTargets(), pageTargets(), false));
+      item.add("copyright", pf.rc.getProfileUtilities().processRelativeUrls(e.getNamedChildValueSingle("copyright"), "", pf.igpkp.specPath(), pf.context.getResourceNames(), pageTargets(), false));
 //        addTranslationsToJson(item, "description", e.getNamedChild("description"), false);
     }
 
@@ -7588,7 +8023,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     if (info.getFmm() != null) {
       jo.add("fmm", info.getFmm());
     }
-    if (info.getSstatusSupport() != null) {
+    if (info.getFmmSupport() != null) {
       jo.add("fmm-support", info.getFmmSupport());
     }
     if (info.getStatus() != null && !jo.has("status")) {

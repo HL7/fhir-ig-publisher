@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import org.hl7.fhir.exceptions.FHIRException;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -14,6 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 
 import org.apache.commons.io.FileUtils;
+import org.hl7.fhir.igtools.publisher.GitUtilities;
 import org.hl7.fhir.igtools.publisher.IGVersionUtil;
 import org.hl7.fhir.igtools.publisher.PastProcessHackerUtilities;
 import org.hl7.fhir.igtools.publisher.Publisher;
@@ -29,6 +31,7 @@ import org.hl7.fhir.utilities.json.model.JsonObject;
 import org.hl7.fhir.utilities.json.model.JsonProperty;
 import org.hl7.fhir.utilities.json.parser.JsonParser;
 import org.hl7.fhir.utilities.npm.NpmPackage;
+import org.hl7.fhir.utilities.npm.NpmPackageSigner;
 import org.hl7.fhir.utilities.npm.PackageGenerator.PackageType;
 import org.hl7.fhir.utilities.npm.PackageList;
 import org.hl7.fhir.utilities.npm.PackageList.PackageListEntry;
@@ -166,11 +169,7 @@ public class PublicationProcess {
   }
 
   private static String removePassword(String[] args, int i) {
-    if (i == 0 || !args[i-1].toLowerCase().contains("password")) {
-      return args[i];
-    } else {
-      return "XXXXXX";
-    }
+    return Publisher.removePassword(args, i);
   }
 
 
@@ -384,7 +383,7 @@ public class PublicationProcess {
     if (first) {
       if (new File(Utilities.path(destination, "package-list.json")).exists()) {
         PackageList pl = PackageList.fromFile(Utilities.path(destination, "package-list.json"));
-        if (pl.versions().size() > ((pl.ciBuild() == null) ? 0 : 1)) {
+        if (!pl.versions().isEmpty()) {
           check(res, false, "Package List already exists, but the publication request says this is the first publication");
           return res;
         }
@@ -408,6 +407,16 @@ public class PublicationProcess {
       }
       FileUtilities.stringToFile(pl.toJson(), Utilities.path(destination, "package-list.json"));
     } else if (prSrc.has("movedFrom")) {
+      // movedFrom is only for the first publication at the new location. If it's left in a later publication
+      // request, the old package-list would be written over the new one (losing the versions published since
+      // the move), and the old IG would be marked as replaced in the registry a second time
+      if (new File(Utilities.path(destination, "package-list.json")).exists()) {
+        PackageList pl = PackageList.fromFile(Utilities.path(destination, "package-list.json"));
+        if (!pl.versions().isEmpty()) {
+          check(res, false, "This IG has already been moved from "+prSrc.asString("movedFrom")+" (there's a package-list.json with published versions at "+destination+") - remove movedFrom from the publication request");
+          return res;
+        }
+      }
       // load the existing package-list
       String ppaLoc = prSrc.asString("movedFrom").replace("https:", "http:");
       String root = pubSetup.getJsonObject("website").asString("url");
@@ -616,6 +625,22 @@ public class PublicationProcess {
     }
   }
 
+  private void checkNoServerSideFiles(String folder) throws IOException {
+    List<String> found = new ArrayList<>();
+    for (String s : FileUtilities.listAllFiles(folder, null)) {
+      for (String part : s.split("[/\\\\]")) {
+        if (org.hl7.fhir.igtools.publisher.OutputFileSecurity.isServerSideFile(part)) {
+          found.add(s);
+          break;
+        }
+      }
+    }
+    if (!found.isEmpty()) {
+      throw new FHIRException("The IG's output contains files that a web server would run, or read as its configuration, which an IG may never have, so it can't be published: "
+        +String.join(", ", found.subList(0, Math.min(10, found.size())))+(found.size() > 10 ? " (and more)" : ""));
+    }
+  }
+
   private boolean check(List<ValidationMessage> res, boolean b, String message) {
     if (!b)  {
       ValidationMessage msg = new ValidationMessage(Source.Publisher, IssueType.EXCEPTION, "parameters", message, IssueSeverity.ERROR);
@@ -649,16 +674,36 @@ public class PublicationProcess {
       File tempM = null; 
       System.out.println("Build IG at "+fSource.getAbsolutePath()+": final copy suitable for publication (in "+temp.getAbsolutePath()+")");
       String[] baseParams = new String[] {"-publish", pathVer, "-no-exit" };
+      // the copy built has no .git (see cloneToTemp), so the build can't ask git where the IG came from
+      String repo = GitUtilities.getGitSource(fSource);
+      if (!Utilities.noString(repo)) {
+        baseParams = Utilities.concatStringArray(baseParams, new String[] {"-repo", repo});
+      }
       String tx = getNamedParam(args, "-tx");
       if (tx != null) {
         baseParams = Utilities.concatStringArray(baseParams, new String[] {"-tx", tx});
       }
-      runBuild(qa, temp.getAbsolutePath(), Utilities.concatStringArray(baseParams, new String[] {"-ig", temp.getAbsolutePath(), "-resetTx"}));
+      if (hasNamedParam(args, "-publish-allow-active-content")) {
+        baseParams = Utilities.concatStringArray(baseParams, new String[] {"-publish-allow-active-content"});
+      }
+      String trustTemplate = getNamedParam(args, "-trust-template");
+      if (trustTemplate != null) {
+        baseParams = Utilities.concatStringArray(baseParams, new String[] {"-trust-template", trustTemplate});
+      }
+      runBuild(qa, temp.getAbsolutePath(), fSource, Utilities.concatStringArray(baseParams, new String[] {"-ig", temp.getAbsolutePath(), "-resetTx"}));
 
       if (mode != PublicationProcessMode.WORKING) {
         tempM = cloneToTemp(tempDir, temp, npm.name()+"#"+npm.version()+"-milestone");
         System.out.println("Build IG at "+fSource.getAbsolutePath()+": final copy suitable for publication (in "+tempM.getAbsolutePath()+") (milestone build)");        
-        runBuild(qa, tempM.getAbsolutePath(), Utilities.concatStringArray(baseParams, new String[] {"-ig", tempM.getAbsolutePath(), "-milestone"}));
+        runBuild(qa, tempM.getAbsolutePath(), fSource, Utilities.concatStringArray(baseParams, new String[] {"-ig", tempM.getAbsolutePath(), "-milestone"}));
+      }
+
+      // an IG may never put a file in its output that a web server would run (.php, .asp...) or read as its configuration
+      // (web.config, .htaccess...). The build refuses them, but this is what goes onto the web site: check again, before
+      // this process writes its own (the redirects)
+      checkNoServerSideFiles(Utilities.path(temp.getAbsolutePath(), "output"));
+      if (tempM != null) {
+        checkNoServerSideFiles(Utilities.path(tempM.getAbsolutePath(), "output"));
       }
 
       // 2. make a copy of what we built
@@ -679,6 +724,11 @@ public class PublicationProcess {
       FileUtilities.createDirectory(destVer);
       if (pl.isCurrentOnly()) {
         FileUtilities.copyFile(new File(Utilities.path(temp.getAbsolutePath(), "output", "package.tgz")), new File(Utilities.path(destVer, "package.tgz")));
+        // and its signature, if the build signed it
+        File sig = new File(Utilities.path(temp.getAbsolutePath(), "output", "package.tgz" + NpmPackageSigner.SIGNATURE_SUFFIX));
+        if (sig.exists()) {
+          FileUtilities.copyFile(sig, new File(Utilities.path(destVer, "package.tgz" + NpmPackageSigner.SIGNATURE_SUFFIX)));
+        }
       } else {
         FileUtils.copyDirectory(new File(Utilities.path(temp.getAbsolutePath(), "output")), new File(destVer));
       }
@@ -712,6 +762,9 @@ public class PublicationProcess {
             String path = v.determineLocalPath(url, fRoot.getAbsolutePath());
             if (path != null) {
               String relPath = FileUtilities.getRelativePath(fRoot.getAbsolutePath(), path);
+              if (skipMissingCurrentOnlyVersion(pl, v, src, relPath)) {
+                continue;
+              }
               ignoreList.add(path);
               src.needFolder(relPath, false);
               if (!v.cibuild() && (!v.current() || prSrc.has("movedFrom"))) {
@@ -1114,10 +1167,23 @@ public class PublicationProcess {
     return b.toString();
   }
   
-  private static final String RSS_DATE = "EEE, dd MMM yyyy hh:mm:ss Z";
+  private static final String RSS_DATE = "EEE, dd MMM yyyy HH:mm:ss Z";
   public String presentDate(Date date) {
     SimpleDateFormat sdf = new SimpleDateFormat(RSS_DATE, new Locale("en", "US"));// Wed, 04 Sep 2019 08:58:14 GMT      
     return sdf.format(date);
+  }
+
+  /**
+   * A current-only IG only keeps the package (package.tgz) in the folders of its past versions - the html 
+   * is only published for the current version, so there's no publish box to update in them. If one of those
+   * folders isn't in the web source, that's not a reason to stop the publication: note it, and leave it alone
+   */
+  private boolean skipMissingCurrentOnlyVersion(PackageList pl, PackageListEntry v, WebSourceProvider src, String relPath) throws IOException {
+    if (pl.isCurrentOnly() && !src.hasSourceFolder(relPath)) {
+      System.out.println("Note: there's no folder for v"+v.version()+" ("+relPath+") in the web source. This is a current-only IG, so there's nothing to update there; skipping it");
+      return true;
+    }
+    return false;
   }
 
   private void updatePublishBox(PackageList pl, PackageListEntry plVer, String destVer, String publishedVer, String pathVer, String destination, String rootFolder, boolean current, ServerType serverType, File sft, List<String> ignoreList, String url, boolean jsonXmlClones) throws FileNotFoundException, IOException {
@@ -1207,7 +1273,7 @@ public class PublicationProcess {
     return html;
   }
 
-  private File cloneToTemp(String tempDir, File fSource, String name) throws IOException {
+  static File cloneToTemp(String tempDir, File fSource, String name) throws IOException {
     if (tempDir == null) {
       tempDir = "[tmp]";
     }
@@ -1219,7 +1285,9 @@ public class PublicationProcess {
     } else {
       FileUtilities.clearDirectory(dest);
     }
-    FileUtils.copyDirectory(fSource, fDest);
+    // not .git: clearDirectory never empties the root of a git repository, so the next publication of this IG
+    // couldn't clear this folder. The build is told where the IG came from instead (-repo, see buildParams)
+    FileUtils.copyDirectory(fSource, fDest, f -> !f.getName().equals(".git"));
     return fDest;
   }
   
@@ -1283,7 +1351,12 @@ public class PublicationProcess {
     zip.close();
   }
 
-  private void runBuild(JsonObject qa, String path, String[] args) throws Exception {
+  /**
+   * Builds the copy of the IG at path. source is the folder it was copied from: a template in the IG's own folders is
+   * trusted locally as the one in source, if it's the same (see TemplateManager.setSourceFolder). That's given to the
+   * build directly, not as a parameter, so it can't be used to point trust at a different folder
+   */
+  private void runBuild(JsonObject qa, String path, File source, String[] args) throws Exception {
     File f = new File(Utilities.path(path, "output", "qa.json"));
     // Clear any stale qa.json first. The build folder is a clone of the draft, so it
     // already contains the draft's output/qa.json. We must delete it before the build,
@@ -1294,7 +1367,7 @@ public class PublicationProcess {
       f.delete();
     }
 
-    Publisher.main(args); // -no-exit means failures don't throw here; the qa.json check below is the guard
+    Publisher.main(args, settings -> settings.setCopiedFrom(source.getAbsolutePath())); // -no-exit means failures don't throw here; the qa.json check below is the guard
 
     // check it built ok:
     if (!f.exists()) {
@@ -1314,10 +1387,19 @@ public class PublicationProcess {
     if (!nqa.has(name)) {
       throw new Exception("Unable to find "+name+" for current run");
     }
-    int newv = qa.asInteger(name);
+    int newv = nqa.asInteger(name);
     if (newv > oldv) {
       throw new Exception("Increase in "+label+" on run - was "+oldv+", now "+newv);      
     }
+  }
+
+  private static boolean hasNamedParam(String[] args, String param) {
+    for (String a : args) {
+      if (a.equals(param)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static String getNamedParam(String[] args, String param) {
@@ -1386,6 +1468,9 @@ public class PublicationProcess {
         String path = v.determineLocalPath(url, fRoot.getAbsolutePath());
         if (path != null) {
           String relPath = FileUtilities.getRelativePath(fRoot.getAbsolutePath(), path);
+          if (skipMissingCurrentOnlyVersion(pl, v, src, relPath)) {
+            continue;
+          }
           ignoreList.add(path);
           src.needFolder(relPath, false);
         }
@@ -1401,6 +1486,11 @@ public class PublicationProcess {
 
     FileUtilities.createDirectory(destVer);
     FileUtilities.bytesToFile(npm, Utilities.path(destVer, "package.tgz"));
+    // signed like any other package, if this publisher signs (see NpmPackageSigner)
+    NpmPackageSigner signer = NpmPackageSigner.fromSettings();
+    if (signer != null) {
+      signer.sign(new File(Utilities.path(destVer, "package.tgz")), id, version, "FHIR IG Publisher " + IGVersionUtil.getVersionString());
+    }
 
     String withdrawalPage = makeWithdrawalPage(pl, prSrc, templateSrc, version);
     

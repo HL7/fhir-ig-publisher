@@ -1,5 +1,8 @@
 package org.hl7.fhir.igtools.publisher;
 
+import org.hl7.fhir.validation.ValidatorSettings;
+import org.hl7.fhir.services.validation.ValidatorSession;
+import org.hl7.fhir.validation.ValidationFrame;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -31,6 +34,7 @@ import org.hl7.fhir.utilities.validation.ValidationMessage.Source;
 import org.hl7.fhir.validation.instance.InstanceValidator;
 import org.hl7.fhir.validation.instance.MatchetypeValidator;
 import org.hl7.fhir.validation.special.TxTesterSorters;
+import org.hl7.fhir.utilities.filesystem.ManagedFileAccess;
 
 public class ProfileTestCaseExecutor {
 
@@ -49,10 +53,14 @@ public class ProfileTestCaseExecutor {
   private String rootDir;
   private SimpleWorkerContext context;
   private InstanceValidator validator;
+  private ValidatorSettings settings;
+  private ValidatorSession session;
   private List<FetchedFile> files;
   private String localDir;
 
-  public ProfileTestCaseExecutor(String rootDir, SimpleWorkerContext context, InstanceValidator validator, List<FetchedFile> files) {
+  public ProfileTestCaseExecutor(String rootDir, SimpleWorkerContext context, InstanceValidator validator, ValidatorSettings settings, ValidatorSession session, List<FetchedFile> files) {
+    this.settings = settings;
+    this.session = session;
     this.rootDir = rootDir;
     this.context = context;
     this.validator = validator;
@@ -70,7 +78,7 @@ public class ProfileTestCaseExecutor {
       }
     } finally {
       // written even when a test case fails hard, since it's the only place the actual outcome can be seen
-      JsonParser.compose(output, new File(FileUtilities.changeFileExt(localFile, ".out.json")), true);
+      JsonParser.compose(output, ManagedFileAccess.file(FileUtilities.changeFileExt(localFile, ".out.json")), true);
     }
   }
 
@@ -110,7 +118,7 @@ public class ProfileTestCaseExecutor {
     profiles.add(profile.profile);
     
     FhirFormat fmt = tc.asString("source").contains(".xml") ? FhirFormat.XML : FhirFormat.JSON;
-    validator.validate(null, messages, cnt, fmt, profiles);
+    validator.validate(new ValidationFrame(settings, session, messages), cnt, fmt, profiles);
     boolean passes = true;
     for (ValidationMessage vm : messages) {
       passes = passes && !vm.isError();
@@ -168,14 +176,14 @@ public class ProfileTestCaseExecutor {
     filename = filename.replace("\\",  "/");
     File f = null;
     if (filename.startsWith("/")) {
-      f = new File(Utilities.path(rootDir, filename));
+      f = ManagedFileAccess.file(Utilities.path(rootDir, filename));
     } else {
-      f = new File(Utilities.path(localDir, filename));
+      f = ManagedFileAccess.file(Utilities.path(localDir, filename));
     }
     if (!f.exists()) {
       throw new FHIRException("Test Case Source "+filename+" not found at "+f.getAbsolutePath());
     }
-    return new FileInputStream(f);
+    return ManagedFileAccess.inStream(f);
   }
 
 }

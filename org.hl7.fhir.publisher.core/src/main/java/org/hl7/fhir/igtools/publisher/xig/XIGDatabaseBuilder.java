@@ -579,7 +579,7 @@ public class XIGDatabaseBuilder implements IPackageVisitorProcessor {
 
           if (r != null && r instanceof CanonicalResource) {
             CanonicalResource cr = (CanonicalResource) r;
-            if (!vurls.contains(cr.getUrl())) {
+            if (cr.hasUrl() && !vurls.contains(cr.getUrl())) {
               vurls.add(cr.getUrl());
               if (realm == null) {
                 realm = getRealm(context.getPid(), cr);
@@ -632,7 +632,7 @@ public class XIGDatabaseBuilder implements IPackageVisitorProcessor {
               sqlUpdateResource.setString(2, web);
               sqlUpdateResource.setString(3, cr.getUrl());
               sqlUpdateResource.setString(4, cr.getVersion());
-              sqlUpdateResource.setString(5, cr.getStatus().toCode());
+              sqlUpdateResource.setString(5, cr.hasStatus() ? cr.getStatus().toCode() : null);
               sqlUpdateResource.setString(6, cr.getDateElement().primitiveValue());
               sqlUpdateResource.setString(7, cr.getName());
               sqlUpdateResource.setString(8, cr.getTitle());

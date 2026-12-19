@@ -36,6 +36,8 @@ import org.hl7.fhir.utilities.json.model.JsonObject;
 import org.hl7.fhir.utilities.json.model.JsonProperty;
 import org.hl7.fhir.utilities.json.parser.JsonParser;
 import org.hl7.fhir.utilities.npm.NpmPackage;
+import org.hl7.fhir.utilities.npm.NpmPackageSigner;
+import org.hl7.fhir.igtools.publisher.IGVersionUtil;
 import org.hl7.fhir.utilities.npm.PackageList;
 import org.hl7.fhir.utilities.npm.PackageList.PackageListEntry;
 import org.hl7.fhir.utilities.xhtml.NodeType;
@@ -113,7 +115,7 @@ public class TemplateReleaser {
     }
   }
 
-  private static final String RSS_DATE = "EEE, dd MMM yyyy hh:mm:ss Z";
+  private static final String RSS_DATE = "EEE, dd MMM yyyy HH:mm:ss Z";
 
   private static final String INDEX_TEMPLATE = "---\nlayout: page\ntitle: FHIR IG Templates (HL7 FHIR Foundation)\n---\n<p>A list of currently maintained FHIR IG templates</p>\n{{index}}"+
     "<p>Note that not all templates must be released through this page, but most are in order to benefit from a comment version/lifecycle management system. Contact fhir-director at hl7.org to get listed.</p>\n";
@@ -121,11 +123,13 @@ public class TemplateReleaser {
   private Document rss;
   private Element channel;
   private String linkRoot;
+  // the key packages are signed with (fhir-settings.json packageSigningKey), or null
+  private NpmPackageSigner signer;
 
   private File xml;
 
 
-  // 3 parameters: source of package, package dest folder, and release note
+  // 2 parameters: source of package, package dest folder
   public static void main(String[] args) throws Exception {
     try {
       new TemplateReleaser().release(args[0], args[1]);
@@ -142,6 +146,11 @@ public class TemplateReleaser {
     System.out.println("Destination: "+dest);
     SimpleDateFormat df = new SimpleDateFormat(RSS_DATE, new Locale("en", "US"));
     checkDest(dest);
+    // a key that is configured but can't be used stops the release before anything is published
+    signer = NpmPackageSigner.fromSettings();
+    if (signer != null) {
+      System.out.println("Signing packages with key "+signer.getKeyId());
+    }
     
     Map<String, String> currentPublishedVersions = scanForCurrentVersions(dest);
     Map<String, String> currentVersions = scanForCurrentVersions(source);
@@ -272,11 +281,12 @@ public class TemplateReleaser {
     for (String s : all) {
       l = Integer.max(l, s.length());
     }
+    System.out.println("  "+Utilities.padRight("Template", ' ', l)+"  "+Utilities.padRight("Published", ' ', 10)+"  "+Utilities.padRight("Current", ' ', 10)+"  Base");
     for (String s: Utilities.sorted(all)) {
       String v = currentPublishedVersions.containsKey(s) ? currentPublishedVersions.get(s) : "--";
       String nv = currentVersions.containsKey(s) ? currentVersions.get(s) : "--";
       String base = findCurrentBase(source, target, s);
-      System.out.println("  "+Utilities.padRight(s, ' ', l)+"  "+Utilities.padRight(v, ' ', 10)+"  "+Utilities.padRight(nv, ' ', 10)+"    base = "+base);      
+      System.out.println("  "+Utilities.padRight(s, ' ', l)+"  "+Utilities.padRight(v, ' ', 10)+"  "+Utilities.padRight(nv, ' ', 10)+"  "+base);
     }
   }
 
@@ -404,7 +414,7 @@ public class TemplateReleaser {
   private List<VersionDecision> analyseVersions(String source, Map<String, String> newList, Map<String, String> oldList, String dest) throws Exception {
     List<VersionDecision> res = new ArrayList<TemplateReleaser.VersionDecision>();
     for (String s : oldList.keySet()) {
-      if (!s.equals("fhir.ca.template")) {
+      if (!Utilities.existsInList(s,"fhir.ca.template")) {
         if (!newList.containsKey(s)) {
           throw new Exception("Existing template "+s+" not found in release set ("+newList.keySet()+")");
         }
@@ -622,6 +632,13 @@ public class TemplateReleaser {
       File dst = new File(Utilities.path(dest, npm.name(), npm.version()));
       check(!dst.exists() || FileUtilities.isEmptyDirectory(dst), "Implied destination "+dst.getAbsolutePath()+" already exists - check that a new version is being released.");  
       
+      // sign the package, so its signature (package.tgz.sigstore.json) is copied with it
+      File sig = new File(Utilities.path(source, vd.getId(), "output", "package.tgz"+NpmPackageSigner.SIGNATURE_SUFFIX));
+      if (signer != null) {
+        signer.sign(new File(Utilities.path(source, vd.getId(), "output", "package.tgz")), npm.name(), npm.version(), "FHIR IG Publisher "+IGVersionUtil.getVersion());
+      } else if (sig.exists()) {
+        sig.delete(); // an old signature must not be published with a package it may not match
+      }
       // copy files
       FileUtilities.createDirectory(dst.getAbsolutePath());
       FileUtilities.copyDirectory(Utilities.path(source, vd.getId(), "output"), Utilities.path(dest, npm.name(), npm.version()), null);
@@ -656,6 +673,9 @@ public class TemplateReleaser {
       addTextChild(item, "guid", Utilities.pathURL(linkRoot, npm.name(), npm.version(), "package.tgz")).setAttribute("isPermaLink", "true");
       addTextChild(item, "dc:creator", "FHIR Project");
       addTextChild(item, "fhir:kind", npm.type());
+      if (signer != null) {
+      addTextChild(item, "fhir:signature", Utilities.pathURL(linkRoot, npm.name(), npm.version(), "package.tgz"+NpmPackageSigner.SIGNATURE_SUFFIX));
+      }
       addTextChild(item, "pubDate", df.format(new Date()));
       txt = rss.createTextNode("\n    ");
       item.appendChild(txt);

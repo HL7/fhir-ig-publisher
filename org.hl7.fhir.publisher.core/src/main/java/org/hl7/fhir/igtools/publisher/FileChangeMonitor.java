@@ -8,6 +8,7 @@ import java.nio.file.attribute.FileTime;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.stream.Collectors;
+import org.hl7.fhir.utilities.filesystem.ManagedFileAccess;
 
 /**
  * Monitors files and directories for changes.
@@ -75,6 +76,10 @@ public class FileChangeMonitor implements Closeable {
 
   // polling can be chosen on any OS, for testing
   FileChangeMonitor(List<MonitoredPath> pathsToMonitor, boolean polling) throws IOException {
+    for (MonitoredPath monitoredPath : pathsToMonitor) {
+      // the roots, whichever way they're monitored, have to be ones the build may access
+      ManagedFileAccess.fromPath(monitoredPath.path.toAbsolutePath().normalize());
+    }
     if (polling) {
       System.out.println("Detected macOS - using polling-based file monitor");
       impl = new PollingFileChangeMonitorImpl(pathsToMonitor, 200);
@@ -171,6 +176,7 @@ public class FileChangeMonitor implements Closeable {
    * the modified time and size of each file in a folder, so that changedFiles can tell what a step of the build wrote
    */
   static Map<Path, String> fileStates(Path folder) throws IOException {
+    ManagedFileAccess.fromPath(folder); // the root has to be one the build may access
     Map<Path, String> states = new HashMap<>();
     if (Files.isDirectory(folder)) {
       Files.walkFileTree(folder, new SimpleFileVisitor<Path>() {
@@ -329,6 +335,14 @@ public class FileChangeMonitor implements Closeable {
     impl.stopMonitoring();
   }
 
+  /**
+   * What is being watched (the folders, and whether each one's key is still valid, and the folders waited for), for
+   * working out why a change wasn't reported
+   */
+  String describeWatches() {
+    return impl.describeWatches();
+  }
+
   @Override
   public void close() throws IOException {
     impl.close();
@@ -348,6 +362,9 @@ public class FileChangeMonitor implements Closeable {
     void clearChanges();
     void stopMonitoring();
     void close() throws IOException;
+    default String describeWatches() {
+      return "(polling)";
+    }
   }
 
   // WatchService implementation (Linux, Windows)
@@ -398,27 +415,44 @@ public class FileChangeMonitor implements Closeable {
 
     // folders that can't be read, or that are gone by the time they're registered, are skipped
     private void registerRecursive(Path directory) throws IOException {
-      Files.walkFileTree(directory, new SimpleFileVisitor<Path>() {
-        @Override
-        public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-          try {
-            registerDirectory(dir);
-          } catch (IOException e) {
-            System.out.println("Unable to watch " + dir + ": " + e.getMessage());
-            return FileVisitResult.SKIP_SUBTREE;
-          }
-          recursiveDirs.add(dir.toAbsolutePath().normalize());
-          return FileVisitResult.CONTINUE;
-        }
+      registerTree(directory, null);
+    }
 
-        @Override
-        public FileVisitResult visitFileFailed(Path file, IOException exc) {
-          if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
-            System.out.println("Unable to watch " + file + ": " + exc.getMessage());
-          }
-          return FileVisitResult.CONTINUE;
+    /**
+     * Watches the folder and the folders in it, and if report isn't null, reports the files in them as created. Each
+     * folder is registered before it's listed, so that a file or folder made in it is either in the listing or in
+     * the events that follow. Files.walkFileTree can't be used for this: it opens a folder's stream (which on
+     * Windows already reads the folder) before preVisitDirectory, so what was made between the two was missed
+     * (SUSHI making fsh-generated and then fsh-generated/resources)
+     */
+    private void registerTree(Path directory, Ignored report) {
+      Path dir = directory.toAbsolutePath().normalize();
+      try {
+        registerDirectory(dir);
+      } catch (IOException e) {
+        if (Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+          System.out.println("Unable to watch " + dir + ": " + e.getMessage());
         }
-      });
+        return;
+      }
+      recursiveDirs.add(dir);
+      List<Path> folders = new ArrayList<>();
+      try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
+        for (Path entry : stream) {
+          if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
+            folders.add(entry);
+          } else if (report != null) {
+            report(entry.toAbsolutePath().normalize(), FileChangeEvent.ChangeType.CREATED, report);
+          }
+        }
+      } catch (IOException | DirectoryIteratorException e) {
+        if (Files.exists(dir, LinkOption.NOFOLLOW_LINKS)) {
+          System.out.println("Unable to watch " + dir + ": " + e.getMessage());
+        }
+      }
+      for (Path folder : folders) {
+        registerTree(folder, report);
+      }
     }
 
     // watch the parent folder for the folder to be made; if it's there already (made again before this), watch it now
@@ -441,23 +475,7 @@ public class FileChangeMonitor implements Closeable {
 
     // a folder made after monitoring started (e.g. by git, or a new input/images/x): watch it, and report what's in it already
     private void watchNewDirectory(Path directory, Ignored ignored) {
-      try {
-        registerRecursive(directory);
-        Files.walkFileTree(directory, new SimpleFileVisitor<Path>() {
-          @Override
-          public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-            report(file.toAbsolutePath().normalize(), FileChangeEvent.ChangeType.CREATED, ignored);
-            return FileVisitResult.CONTINUE;
-          }
-
-          @Override
-          public FileVisitResult visitFileFailed(Path file, IOException exc) {
-            return FileVisitResult.CONTINUE;
-          }
-        });
-      } catch (IOException e) {
-        System.out.println("Unable to watch " + directory + ": " + e.getMessage());
-      }
+      registerTree(directory, ignored);
     }
 
     private void report(Path path, FileChangeEvent.ChangeType changeType, Ignored ignored) {
@@ -591,10 +609,14 @@ public class FileChangeMonitor implements Closeable {
         @SuppressWarnings("unchecked")
         WatchEvent<Path> ev = (WatchEvent<Path>) event;
         Path filename = ev.context();
-        changedPath = directory.resolve(filename);
+        changedPath = longName(directory, filename);
 
+        // a watched folder made again (e.g. SUSHI clearing fsh-generated) is watched again now, without waiting for its
+        // old key to be cancelled: on Windows a deleted folder is pending delete until the watch service lets go of it,
+        // so the old key can be reported invalid after the folder is made again, or not for a while
         if (kind == StandardWatchEventKinds.ENTRY_CREATE && Files.isDirectory(changedPath, LinkOption.NOFOLLOW_LINKS)
-            && (recursiveDirs.contains(directory) || awaitedDirs.remove(changedPath))) {
+            && (recursiveDirs.contains(directory) || awaitedDirs.remove(changedPath) || recursiveRoots.contains(changedPath))) {
+          awaitedDirs.remove(changedPath);
           watchNewDirectory(changedPath, ignored);
         }
         if (kind == StandardWatchEventKinds.ENTRY_MODIFY && Files.isDirectory(changedPath, LinkOption.NOFOLLOW_LINKS)) {
@@ -618,6 +640,28 @@ public class FileChangeMonitor implements Closeable {
         }
       }
       report(changedPath, changeType, ignored);
+    }
+
+    /**
+     * On Windows an event can name a file by its short (8.3) name instead of its own (ReadDirectoryChangesW: "it is
+     * unspecified which"), e.g. STRUCT~1.JSO for StructureDefinition-example.json, or FSH-GE~1 for fsh-generated. The
+     * files watched, the folders waited for and the build's outputs are all known by their own names, so use that.
+     * Only the file's own name is taken from the real path: the folder stays as it was registered (it may itself be
+     * a short name, as the temp folder often is). A file already gone keeps the name the event gave
+     */
+    private static Path longName(Path directory, Path filename) {
+      Path path = directory.resolve(filename);
+      if (filename.toString().indexOf('~') >= 0) {
+        try {
+          Path name = path.toRealPath(LinkOption.NOFOLLOW_LINKS).getFileName();
+          if (name != null) {
+            return directory.resolve(name.toString());
+          }
+        } catch (IOException e) {
+          // deleted already
+        }
+      }
+      return path;
     }
 
     private void resetKey(WatchKey key, Path directory, Ignored ignored) {
@@ -722,6 +766,16 @@ public class FileChangeMonitor implements Closeable {
     @Override
     public void clearChanges() {
       changeQueue.clear();
+    }
+
+    @Override
+    public String describeWatches() {
+      List<String> keys = new ArrayList<>();
+      for (Map.Entry<WatchKey, Path> e : watchKeys.entrySet()) {
+        keys.add(e.getValue() + (e.getKey().isValid() ? "" : " (invalid)") + (recursiveDirs.contains(e.getValue()) ? " (recursive)" : ""));
+      }
+      Collections.sort(keys);
+      return "watching " + keys + ", waiting for " + awaitedDirs + ", monitor running: " + isWatching();
     }
 
     // the watch service is left open, so that monitoring can be started again

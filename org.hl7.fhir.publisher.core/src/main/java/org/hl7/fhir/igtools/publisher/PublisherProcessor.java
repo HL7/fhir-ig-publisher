@@ -1,5 +1,7 @@
 package org.hl7.fhir.igtools.publisher;
 
+import org.hl7.fhir.validation.ValidationFrame;
+import org.hl7.fhir.validation.ValidatingFHIRPathHostServices;
 import org.hl7.fhir.convertors.context.ContextResourceLoaderFactory;
 import org.hl7.fhir.convertors.factory.*;
 import org.hl7.fhir.convertors.loaders.loaderR5.NullLoaderKnowledgeProviderR5;
@@ -31,6 +33,7 @@ import org.hl7.fhir.services.renderers.ParametersRenderer;
 import org.hl7.fhir.services.renderers.ResourceRenderer;
 import org.hl7.fhir.services.renderers.utils.RenderingContext;
 import org.hl7.fhir.services.renderers.utils.ResourceWrapper;
+import org.hl7.fhir.utilities.Utilities;
 import org.hl7.fhir.utilities.UserDataNames;
 import org.hl7.fhir.utilities.*;
 import org.hl7.fhir.utilities.i18n.I18nConstants;
@@ -342,7 +345,10 @@ public class PublisherProcessor extends PublisherBase  {
       if (!inTargetCore(tnpm, valueSet)) {
         if (!npm.hasFile(NPMPackageGenerator.Category.RESOURCE, valueSet.fhirType()+"-"+valueSet.getIdBase()+".json")) {
           noteOtherVersionAddedFile(tctxt.getFHIRVersion(), "ValueSet", valueSet.getIdBase());
-          npm.addFile(NPMPackageGenerator.Category.RESOURCE, valueSet.fhirType()+"-"+valueSet.getIdBase()+".json", convVersion(valueSet, tctxt.getFHIRVersion()));
+          // a copy: the pins are changed for the target version, and convVersion changes what it's given
+          ValueSet copy = valueSet.copy(Base.COPY_DATA);
+          repinToTarget(copy, new TargetCoreLookup(tctxt, tnpm));
+          npm.addFile(NPMPackageGenerator.Category.RESOURCE, valueSet.fhirType()+"-"+valueSet.getIdBase()+".json", convVersion(copy, tctxt.getFHIRVersion()));
         }
       }
     }
@@ -368,6 +374,83 @@ public class PublisherProcessor extends PublisherBase  {
         if (!npm.hasFile(NPMPackageGenerator.Category.RESOURCE, cs.fhirType()+"-"+cs.getIdBase()+".json")) {
           noteOtherVersionAddedFile(tctxt.getFHIRVersion(), "CodeSystem", cs.getIdBase());
           npm.addFile(NPMPackageGenerator.Category.RESOURCE, cs.fhirType()+"-"+cs.getIdBase()+".json", convVersion(cs, tctxt.getFHIRVersion()));
+        }
+      }
+    }
+  }
+
+  /**
+   * What a value set copied into another version's package can depend on: whether a code system or
+   * value set it refers to is copied into that package too (checkForCoreDependenciesCS/VS), and if
+   * not, the version the target version's core has of it (null if it doesn't have it)
+   */
+  interface ITargetLookup {
+    boolean isCopied(String type, String url, String version);
+    String targetVersion(String type, String url);
+  }
+
+  private class TargetCoreLookup implements ITargetLookup {
+    private final SimpleWorkerContext tctxt;
+    private final NpmPackage tnpm;
+
+    TargetCoreLookup(SimpleWorkerContext tctxt, NpmPackage tnpm) {
+      this.tctxt = tctxt;
+      this.tnpm = tnpm;
+    }
+
+    @Override
+    public boolean isCopied(String type, String url, String version) {
+      CanonicalResource cr = "CodeSystem".equals(type)
+          ? pf.context.fetchResource(CodeSystem.class, url, VersionResolutionRules.defaultRule(), version)
+          : pf.context.fetchResource(ValueSet.class, url, VersionResolutionRules.defaultRule(), version);
+      try {
+        return cr != null && isCoreResource(cr) && !inTargetCore(tnpm, cr);
+      } catch (IOException e) {
+        return false;
+      }
+    }
+
+    @Override
+    public String targetVersion(String type, String url) {
+      CanonicalResource cr = "CodeSystem".equals(type) ? tctxt.fetchResource(CodeSystem.class, url, VersionResolutionRules.defaultRule()) : tctxt.fetchResource(ValueSet.class, url, VersionResolutionRules.defaultRule());
+      return cr != null && cr.hasVersion() ? cr.getVersion() : null;
+    }
+  }
+
+  /**
+   * A core value set copied into another version's package (because that version's core doesn't
+   * have it) can be pinned to the source version of a code system or value set that the package
+   * doesn't have: R5's value-filter-comparator, copied into the R4 package of the extensions IG,
+   * pinned search-comparator|5.0.0, and R4 has search-comparator (4.0.1), so it isn't copied.
+   * When the target version's core has it, that's what applies there: the pin is changed to the
+   * target's version. A pin to something that is copied across is left as it is
+   */
+  static void repinToTarget(ValueSet vs, ITargetLookup lookup) {
+    for (ValueSet.ConceptSetComponent inc : vs.getCompose().getIncludeList()) {
+      repinToTarget(inc, lookup);
+    }
+    for (ValueSet.ConceptSetComponent inc : vs.getCompose().getExcludeList()) {
+      repinToTarget(inc, lookup);
+    }
+  }
+
+  private static void repinToTarget(ValueSet.ConceptSetComponent inc, ITargetLookup lookup) {
+    if (inc.hasSystem() && inc.hasVersion() && !lookup.isCopied("CodeSystem", inc.getSystem(), inc.getVersion())) {
+      String tv = lookup.targetVersion("CodeSystem", inc.getSystem());
+      if (tv != null) {
+        inc.setVersion(tv);
+      }
+    }
+    for (CanonicalType ct : inc.getValueSetList()) {
+      String v = ct.getValue();
+      if (v != null && v.contains("|")) {
+        String url = v.substring(0, v.indexOf("|"));
+        String version = v.substring(v.indexOf("|") + 1);
+        if (!lookup.isCopied("ValueSet", url, version)) {
+          String tv = lookup.targetVersion("ValueSet", url);
+          if (tv != null) {
+            ct.setValue(url + "|" + tv);
+          }
         }
       }
     }
@@ -443,6 +526,7 @@ public class PublisherProcessor extends PublisherBase  {
 
   private void validateExpressions(FetchedFile f, StructureDefinition sd, FetchedResource r) {
     FHIRPathEngine fpe = new FHIRPathEngine(this.pf.context);
+    fpe.setFhirPathTypesCaseInsensitive(this.pf.fhirPathTypesCaseInsensitive);
     for (ElementDefinition ed : sd.getSnapshot().getElementList()) {
       for (ElementDefinition.ElementDefinitionConstraintComponent inv : ed.getConstraintList()) {
         validateExpression(f, sd, fpe, ed, inv, r);
@@ -568,28 +652,32 @@ public class PublisherProcessor extends PublisherBase  {
 
   private void validate(FetchedFile f, FetchedResource r, Binary bin, List<ValidationMessage> errs, FhirFormat fmt, List<StructureDefinition> profiles) {
     long ts = System.currentTimeMillis();
-    r.setLogicalElement(this.pf.validator.validate(r.getElement(), errs, new ByteArrayInputStream(bin.getContent()), fmt, profiles));
+    ValidationFrame frame = new ValidationFrame(this.pf.validatorSettings, this.pf.validatorSession, r.getElement(), errs).setExample(r.isExample());
+    r.setLogicalElement(this.pf.validator.validate(frame, new ByteArrayInputStream(bin.getContent()), fmt, profiles));
     long tf = System.currentTimeMillis();
     if (tf-ts > this.pf.validationLogTime && this.pf.validationLogTime > 0) {
-      reportLongValidation(f, r, tf-ts);
+      reportLongValidation(f, r, tf-ts, frame);
     }
   }
 
   private void validate(FetchedFile f, FetchedResource r, List<ValidationMessage> errs, List<StructureDefinition> profiles) {
     long ts = System.currentTimeMillis();
-    this.pf.validator.validate(r.getElement(), errs, null, r.getElement(), profiles);
+    boolean noCheckAggregation = r.isExample() && ExtensionUtilities.readBoolExtension(r.getResEntry(), "http://hl7.org/fhir/tools/StructureDefinition/igpublisher-no-check-aggregation");
+    ValidationFrame frame = new ValidationFrame(this.pf.validatorSettings, this.pf.validatorSession, r.getElement(), errs).setExample(r.isExample()).setNoCheckAggregation(noCheckAggregation);
+    this.pf.validator.validate(frame, null, r.getElement(), profiles);
     long tf = System.currentTimeMillis();
     if (tf-ts > this.pf.validationLogTime && this.pf.validationLogTime > 0) {
-      reportLongValidation(f, r, tf-ts);
+      reportLongValidation(f, r, tf-ts, frame);
     }
   }
 
   private void validate(FetchedFile f, FetchedResource r, List<ValidationMessage> errs, Binary bin) {
     long ts = System.currentTimeMillis();
-    this.pf.validator.validate(r.getElement(), errs, new ByteArrayInputStream(bin.getContent()), FhirFormat.readFromMimeType(bin.getContentType() == null ? f.getContentType() : bin.getContentType()));
+    ValidationFrame frame = new ValidationFrame(this.pf.validatorSettings, this.pf.validatorSession, r.getElement(), errs).setExample(r.isExample());
+    this.pf.validator.validate(frame, new ByteArrayInputStream(bin.getContent()), FhirFormat.readFromMimeType(bin.getContentType() == null ? f.getContentType() : bin.getContentType()));
     long tf = System.currentTimeMillis();
     if (tf-ts > this.pf.validationLogTime && this.pf.validationLogTime > 0) {
-      reportLongValidation(f, r, tf-ts);
+      reportLongValidation(f, r, tf-ts, frame);
     }
   }
 
@@ -597,35 +685,38 @@ public class PublisherProcessor extends PublisherBase  {
     long ts = System.currentTimeMillis();
     List<StructureDefinition> profiles = new ArrayList<StructureDefinition>();
     profiles.add(sd);
-    this.pf.validator.validate(r.getElement(), errs, new ByteArrayInputStream(bin.getContent()), FhirFormat.readFromMimeType(bin.getContentType() == null ? f.getContentType(): bin.getContentType()), profiles);
+    ValidationFrame frame = new ValidationFrame(this.pf.validatorSettings, this.pf.validatorSession, r.getElement(), errs).setExample(r.isExample());
+    this.pf.validator.validate(frame, new ByteArrayInputStream(bin.getContent()), FhirFormat.readFromMimeType(bin.getContentType() == null ? f.getContentType(): bin.getContentType()), profiles);
     long tf = System.currentTimeMillis();
     if (tf-ts > this.pf.validationLogTime && this.pf.validationLogTime > 0) {
-      reportLongValidation(f, r, tf-ts);
+      reportLongValidation(f, r, tf-ts, frame);
     }
   }
 
   private void validate(FetchedFile f, FetchedResource r, List<ValidationMessage> errs, Resource ber) {
     long ts = System.currentTimeMillis();
-    this.pf.validator.validate(r.getElement(), errs, ber, ber.getUserString(UserDataNames.map_profile));
+    ValidationFrame frame = new ValidationFrame(this.pf.validatorSettings, this.pf.validatorSession, r.getElement(), errs).setExample(r.isExample());
+    this.pf.validator.validate(frame, ber, ber.getUserString(UserDataNames.map_profile));
     long tf = System.currentTimeMillis();
     if (tf-ts > this.pf.validationLogTime && this.pf.validationLogTime > 0) {
-      reportLongValidation(f, r, tf-ts);
+      reportLongValidation(f, r, tf-ts, frame);
     }
   }
 
   private void validate(FetchedFile f, FetchedResource r, List<ValidationMessage> errs) {
     long ts = System.currentTimeMillis();
-    this.pf.validator.validate(r.getElement(), errs, null, r.getElement());
+    ValidationFrame frame = new ValidationFrame(this.pf.validatorSettings, this.pf.validatorSession, r.getElement(), errs).setExample(r.isExample());
+    this.pf.validator.validate(frame, null, r.getElement());
     long tf = System.currentTimeMillis();
     if (tf-ts > this.pf.validationLogTime && this.pf.validationLogTime > 0) {
-      reportLongValidation(f, r, tf-ts);
+      reportLongValidation(f, r, tf-ts, frame);
     }
   }
 
-  private void reportLongValidation(FetchedFile f, FetchedResource r, long l) {
+  private void reportLongValidation(FetchedFile f, FetchedResource r, long l, ValidationFrame frame) {
     String bps = Long.toString(f.getSize()/l);
     System.out.println("Long Validation for "+f.getTitle()+" resource "+r.fhirType()+"/"+r.getId()+": "+Long.toString(l)+"ms ("+bps+" kb/sec)");
-    System.out.println("  * "+ this.pf.validator.reportTimes());
+    System.out.println("  * "+ frame.reportTimes());
   }
 
   private void checkURLsUnique() {
@@ -970,9 +1061,9 @@ public class PublisherProcessor extends PublisherBase  {
             res.getExtension().remove(statusExt);
             addExtension = true;
 
-          } else if (status.getValue() == parentStatus.getValue()) {
-            if (fmm.getExtensionsByUrl(ExtensionDefinitions.EXT_FMM_DERIVED).size() < FMM_DERIVATION_MAX)
-              fmm.addExtension(ExtensionDefinitions.EXT_FMM_DERIVED, new CanonicalType(parentCanonical));
+          } else if (status.getValue().equals(parentStatus.getValue())) {
+            if (status.getExtensionsByUrl(ExtensionDefinitions.EXT_FMM_DERIVED).size() < FMM_DERIVATION_MAX)
+              status.addExtension(ExtensionDefinitions.EXT_FMM_DERIVED, new CanonicalType(parentCanonical));
 
           }
         }
@@ -1455,7 +1546,7 @@ public class PublisherProcessor extends PublisherBase  {
             if (sd == null) {
               f.getErrors().add(new ValidationMessage(ValidationMessage.Source.ProfileValidator, ValidationMessage.IssueType.INVALID, "StructureDefinition", "Unable to validate - Profile not loaded", ValidationMessage.IssueSeverity.ERROR));
             } else {
-              f.getErrors().addAll(this.pf.pvalidator.validate(sd, false));
+              f.getErrors().addAll(this.pf.pvalidator.validate(new ValidationFrame(this.pf.validatorSettings, this.pf.validatorSession, new ArrayList<>()), sd, false));
               checkJurisdiction(f, (CanonicalResource) r.getResource(), ValidationMessage.IssueSeverity.ERROR, "must");
             }
           } else if (r.getResource() != null && r.getResource() instanceof CanonicalResource) {
@@ -1465,7 +1556,7 @@ public class PublisherProcessor extends PublisherBase  {
             logDebugMessage(LogCategory.PROGRESS, "process CodeSystem: "+r.getId());
             CodeSystem cs = (CodeSystem) r.getResource();
             if (cs != null) {
-              f.getErrors().addAll(this.pf.csvalidator.validate(cs, false));
+              f.getErrors().addAll(this.pf.csvalidator.validate(this.pf.validatorSettings, this.pf.validatorSession, cs, false));
             }
           }
         }
@@ -1604,7 +1695,7 @@ public class PublisherProcessor extends PublisherBase  {
   private void executeTransforms() throws FHIRException, Exception {
     if (pf.doTransforms) {
       MappingServices services = new MappingServices(pf.context, pf.igpkp.getCanonical());
-      StructureMapTools utils = new StructureMapTools(pf.context, services, pf.igpkp);
+      StructureMapTools utils = ValidatingFHIRPathHostServices.attachTo(new StructureMapTools(pf.context, services, pf.igpkp));
 
       // ok, our first task is to generate the profiles
       for (FetchedFile f : pf.changeList) {
@@ -1622,7 +1713,9 @@ public class PublisherProcessor extends PublisherBase  {
           ProfileUtilities putils = new ProfileUtilities(this.pf.context, null, this.pf.igpkp);
           putils.setXver(this.pf.context.getXVer());
           putils.setForPublication(true);
-          putils.setMasterSourceFileNames(this.pf.specMaps.get(0).getTargets());
+          for (SpecMapManager map : this.pf.specMaps) {
+            putils.getTargetPageSets().add(map.asTargetPageSet());
+          }
           putils.setLocalFileNames(pageTargets());
           if (VersionUtilities.isR4Plus(this.pf.version)) {
             putils.setNewSlicingProcessing(true);
@@ -1746,7 +1839,6 @@ public class PublisherProcessor extends PublisherBase  {
     List<ValidationMessage> errs = new ArrayList<ValidationMessage>();
     r.getElement().setUserData(UserDataNames.pub_context_file, file);
     r.getElement().setUserData(UserDataNames.pub_context_resource, r);
-    pf.validator.setExample(r.isExample());
     pf.validationFetcher.setIgnoreIdCardinalityError(ignoreIdCardinalityError);
     if (r.isValidateAsResource()) {
       Resource res = r.getResource();
@@ -1770,7 +1862,6 @@ public class PublisherProcessor extends PublisherBase  {
       Binary bin = (Binary) r.getResource();
       validate(file, r, errs, bin);
     } else {
-      pf.validator.setNoCheckAggregation(r.isExample() && ExtensionUtilities.readBoolExtension(r.getResEntry(), "http://hl7.org/fhir/tools/StructureDefinition/igpublisher-no-check-aggregation"));
       List<StructureDefinition> profiles = new ArrayList<>();
 
       if (r.getElement().hasUserData(UserDataNames.map_profile)) {
@@ -1852,6 +1943,10 @@ public class PublisherProcessor extends PublisherBase  {
       for (FetchedFile f : pf.fileList) {
         for (FetchedResource r : f.getResources()) {
           countExtensionUsages(r.getElement(), extensionUsages);
+          if (r.getLogicalElement() != null) {
+            // an example of a logical model (a Binary): its content is the logical element, not the Binary
+            countExtensionUsages(r.getLogicalElement(), extensionUsages);
+          }
         }
       }
     }
@@ -1931,6 +2026,8 @@ public class PublisherProcessor extends PublisherBase  {
 
   public void checkSignBundles() throws Exception {
     log("Checking for Bundles to sign");
+    this.pf.signer.setAgentWho(pf.getSignatureAgentWho());
+    this.pf.signer.setJades(pf.isSignatureJades());
     for (FetchedFile f : pf.changeList) {
       for (FetchedResource r : f.getResources()) {
         if ("Bundle".equals(r.fhirType())) {
@@ -1943,7 +2040,7 @@ public class PublisherProcessor extends PublisherBase  {
                 List<Element> sigs = resource.getChildrenByName("signature");
                 if (sigs.size() == 1) {
                   Element sig = sigs.get(0);
-                  if (!sig.hasChild("data") && "application/jose".equals(sig.getNamedChildValue("sigFormat"))) {
+                  if (!sig.hasChild("data") && Utilities.existsInList(sig.getNamedChildValue("sigFormat"), "application/jose", "application/jose+json")) {
                     this.pf.signer.signBundleR6(r.getElement(), signatureProvenances, sig, PublisherSigner.SignatureType.JOSE);
                   }
                   if (!sig.hasChild("data") && "application/pkcs7-signature".equals(sig.getNamedChildValue("sigFormat"))) {
