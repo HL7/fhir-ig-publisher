@@ -30,6 +30,11 @@ import java.util.*;
  * I already processed all the already published IGs like thisGrahame Grieve: so see, say, http://hl7.org/fhir/us/core/llms.txt
  */
 public class AIProcessor {
+  /**
+   * Starts every markdown file this makes: they sit next to the pages in the published IG, where people come across them
+   */
+  private static final String MD_PREFIX = "This markdown file is for AI - see llms.txt\r\n\r\n";
+
   private final String rootDir;
 
   public AIProcessor(String rootDir) {
@@ -292,7 +297,7 @@ public class AIProcessor {
       String title = x == null ? "Untitled" : x.allText();
       XhtmlToMarkdownConverter conv = new XhtmlToMarkdownConverter(false);
       conv.configureForIGs(true);
-      String md = conv.convert(xhtml);
+      String md = MD_PREFIX + conv.convert(xhtml);
       String dest = FileUtilities.changeFileExt(p.f.getName(), ".md");
 
       if (npm.title() != null) {
@@ -365,6 +370,7 @@ public class AIProcessor {
                 JsonParser.compose(r.resource, true) +
                 "\r\n```\r\n";
       }
+      md = MD_PREFIX + md;
       if (r.filename == null) {
         r.filename = tail(r.resource.asString("resourceType")) + "-" + r.resource.asString("id") + ".html";
       }

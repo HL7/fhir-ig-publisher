@@ -122,6 +122,9 @@ jobs:
   diff-cached-qa:
     name: Verify QA is the same
     needs: [ find-latest-release-ref, load-ig-list, generate-and-cache-qa]
+    # a QA job that fails outright (an IG build that fails still gives a QA file) shouldn't stop the other IGs being
+    # compared: only that IG's diff fails
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     continue-on-error: true
     strategy:
@@ -150,6 +153,7 @@ jobs:
   upload-all-igs-artifact:
     name: Upload all QA artifacts as a single all-IGs artifact
     needs: [ find-latest-release-ref, diff-cached-qa ]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Harden the runner (Audit all outbound calls)

@@ -24,7 +24,7 @@
   "FHIR/openehr-test",
   "FHIR/hl7.fhir.r4.pt",
   "HL7/bulk-data",
-  "genomics-reporting",
+  "HL7/genomics-reporting",
   "HL7/fhir-consent-management"
 ]
 

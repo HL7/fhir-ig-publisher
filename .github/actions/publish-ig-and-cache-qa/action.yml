@@ -84,29 +84,14 @@ runs:
       with:
         path: ig-publisher.jar
         key: ig-publisher-${{ inputs.ref }}-${{ github.run_id }}
-    - name: Set the repository the IG is built from
-      # what the ci-build passes as -repo: the page links and the trusted template source check use it
-      run: |
-        if [ "${{ inputs.source-type }}" = "github" ]; then
-          echo "IG_REPO=https://github.com/${{ inputs.ig }}" >> $GITHUB_ENV
-        else
-          echo "IG_REPO=https://github.com/${{ github.repository }}" >> $GITHUB_ENV
-        fi
-      shell: bash
-    - name: Create the system package cache
-      # in ci-build mode the publisher uses the system package cache (/var/lib/.fhir/packages), as the ci-build server
-      # has it. The runner's user can't create it, and the publisher fails when the cache folder isn't there
-      run: |
-        sudo mkdir -p /var/lib/.fhir/packages
-        sudo chown -R "$(id -u):$(id -g)" /var/lib/.fhir
-      shell: bash
     - name: Run Publisher
       id: run-publisher
-      # -auto-ig-build: built as the ci-build builds it (build.fhir.org), so the QA shows what IGs get there, including
-      # the checks that only the ci-build makes and the ones that stop it
+      # a local build, not the ci-build (-auto-ig-build): the ci-build stops at checks most IGs don't pass yet, and then
+      # there's no QA to compare. -trust-template all: the IGs run with whatever template they name, trusted or not, so
+      # that the QA shows what changed rather than stopping at the template check. Older publishers ignore the parameter
       run: |
         set -o pipefail
-        java -Xmx${{ inputs.memory }} -jar ig-publisher.jar -ig ${{ env.TARGET_DIRECTORY }} -auto-ig-build -repo "$IG_REPO" 2>&1 | tee ${{ github.workspace }}/publisher.log
+        java -Xmx${{ inputs.memory }} -jar ig-publisher.jar -ig ${{ env.TARGET_DIRECTORY }} -trust-template all 2>&1 | tee ${{ github.workspace }}/publisher.log
       shell: bash
       continue-on-error: true
     - name: Generate QA from the failure
