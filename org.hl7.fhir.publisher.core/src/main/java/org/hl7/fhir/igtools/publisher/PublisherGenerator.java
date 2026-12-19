@@ -434,7 +434,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
       for (String s : pf.profileTestCases) {
         logMessage("Running Profile Tests Cases in "+s);
-        new ProfileTestCaseExecutor(pf.rootDir, pf.context, pf.validator, pf.fileList).execute(s);
+        new ProfileTestCaseExecutor(pf.rootDir, pf.context, pf.validator, pf.validatorSettings, pf.validatorSession, pf.fileList).execute(s);
       }
       if (!pf.changeList.isEmpty()) {
         if (isNewML()) {
@@ -1970,12 +1970,19 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         if (exp.getValueset() != null) {
           // the tx cache holds on to this expansion, so it's rendered from a copy
           ValueSet expansion = exp.getValueset().copy(Base.COPY_ALL);
-          if (pf.savingExpansions) {
-            this.pf.expansions.add(expansion);
-          }
-          RenderingContext elrc = lrc.withUniqueLocalPrefix("x").withMode(RenderingContext.ResourceRendererMode.END_USER);
           expansion.setCompose(null);
           expansion.setText(null);
+          if (pf.savingExpansions) {
+            // what goes in expansions.xml/json is a resource, so its narrative is generated as narrative for a
+            // resource, not as the page is: no copy buttons or anything else that's only valid in the IG's pages
+            ValueSet saved = expansion.copy(Base.COPY_ALL);
+            RenderingContext slrc = lrc.copy(false);
+            slrc.setMode(RenderingContext.ResourceRendererMode.END_USER);
+            slrc.setRules(RenderingContext.GenerationRules.VALID_RESOURCE);
+            pf.rendererFactory.factory(saved, slrc).renderResource(ResourceWrapper.forResource(slrc, saved));
+            this.pf.expansions.add(saved);
+          }
+          RenderingContext elrc = lrc.withUniqueLocalPrefix("x").withMode(RenderingContext.ResourceRendererMode.END_USER);
           pf.rendererFactory.factory(expansion, elrc).renderResource(ResourceWrapper.forResource(elrc, expansion));
           String html = new XhtmlComposer(XhtmlComposer.XML).compose(expansion.getText().getDiv());
           fragment("ValueSet-"+prefixForContainer+vs.getId()+"-expansion", html, f.getOutputNames(), r, vars, null, start, "expansion", "ValueSet", lang);
@@ -5630,7 +5637,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       if (pcr != null && pcr.hasStatus())
         item.add("status", pcr.getStatus().toCode());
       if (cr.hasPurpose())
-        item.add("purpose", ProfileUtilities.processRelativeUrls(cr.getPurpose(), "", pf.igpkp.specPath(), pf.context.getResourceNames(), pf.specMaps.get(0).listTargets(), pageTargets(), false));
+        item.add("purpose", pf.rc.getProfileUtilities().processRelativeUrls(cr.getPurpose(), "", pf.igpkp.specPath(), pf.context.getResourceNames(), pageTargets(), false));
 
       if (cr.hasCopyright()) {
         item.add("copyright", cr.getCopyright());
@@ -7983,14 +7990,14 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 //      }
 
     if (e.getChildren("purpose").size() == 1) {
-      item.add("purpose", ProfileUtilities.processRelativeUrls(e.getNamedChildValueSingle("purpose"), "", pf.igpkp.specPath(), pf.context.getResourceNames(), pf.specMaps.get(0).listTargets(), pageTargets(), false));
+      item.add("purpose", pf.rc.getProfileUtilities().processRelativeUrls(e.getNamedChildValueSingle("purpose"), "", pf.igpkp.specPath(), pf.context.getResourceNames(), pageTargets(), false));
 //        addTranslationsToJson(item, "purpose", e.getNamedChild("purpose"), false);
     }
     if (e.getChildren("status").size() == 1) {
       item.add("status", e.getNamedChildValueSingle("status"));
     }
     if (e.getChildren("copyright").size() == 1) {
-      item.add("copyright", ProfileUtilities.processRelativeUrls(e.getNamedChildValueSingle("copyright"), "", pf.igpkp.specPath(), pf.context.getResourceNames(), pf.specMaps.get(0).listTargets(), pageTargets(), false));
+      item.add("copyright", pf.rc.getProfileUtilities().processRelativeUrls(e.getNamedChildValueSingle("copyright"), "", pf.igpkp.specPath(), pf.context.getResourceNames(), pageTargets(), false));
 //        addTranslationsToJson(item, "description", e.getNamedChild("description"), false);
     }
 

@@ -200,6 +200,13 @@ public class AIProcessor {
         rt = "Binary-"+tail(rt);
       }
       String id = res.asString("id");
+      if (newML && "Basic".equals(rt) && id != null) {
+        // a resource from a later FHIR version is packaged as Basic, but its pages are named for its real type
+        String ot = crossVersionType(res);
+        if (ot != null && ManagedFileAccess.file(Utilities.path(dir.getAbsolutePath(), ot + "-" + id + ".html")).exists()) {
+          rt = ot;
+        }
+      }
       if (id != null && !ids.contains(rt + "/" + id)) {
         LoadedResource lr = new LoadedResource();
         resources.add(lr);
@@ -255,6 +262,21 @@ public class AIProcessor {
       }
     }
     return npm;
+  }
+
+  /**
+   * The version convertors record the original type of a resource carried as Basic in Basic.code
+   */
+  private String crossVersionType(JsonObject res) {
+    JsonObject code = res.getJsonObject("code");
+    if (code != null) {
+      for (JsonObject c : code.getJsonObjects("coding")) {
+        if ("http://hl7.org/fhir/fhir-types".equals(c.asString("system")) && c.has("code")) {
+          return c.asString("code");
+        }
+      }
+    }
+    return null;
   }
 
   private String tail(String rt) {

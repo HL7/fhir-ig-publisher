@@ -169,11 +169,30 @@ public class OutputFileSecurity {
       SAXParserFactory spf = XMLUtil.newXXEProtectedSaxParserFactory();
       spf.setNamespaceAware(true);
       SAXParser parser = spf.newSAXParser();
+      noEntityLimits(parser);
       parser.parse(in, h);
     } catch (Exception e) {
       res.add(new PageScriptPolicy.Violation(null, "The XML can't be checked for what a browser would run if it opened it: "+e.getMessage()));
     }
     return res;
+  }
+
+  /**
+   * Turns off the JDK's limits on entity sizes. From Java 24 they default to 100,000 characters, and the JDK counts
+   * attribute values that have several references in them (&amp;quot; &amp;lt; ...) against them, added up over the
+   * whole document. expansions.xml has thousands of those in its narratives (the copy buttons on the codes of an
+   * expansion carry the Coding as JSON and XML in an attribute), so it fails with JAXP00010003 though it declares no
+   * entities at all. The limits are there for entities declared in a DOCTYPE, and the parser refuses any DOCTYPE, so
+   * nothing is lost
+   */
+  private static void noEntityLimits(SAXParser parser) {
+    for (String limit : new String[] {"jdk.xml.maxGeneralEntitySizeLimit", "jdk.xml.totalEntitySizeLimit", "jdk.xml.entityExpansionLimit"}) {
+      try {
+        parser.setProperty(limit, "0");
+      } catch (SAXException e) {
+        // not the JDK's parser: it doesn't have these limits
+      }
+    }
   }
 
   private static boolean isActiveNamespace(String ns) {

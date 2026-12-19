@@ -1,5 +1,6 @@
 package org.hl7.fhir.igtools.publisher;
 
+import org.hl7.fhir.validation.ValidatorSettings;
 import lombok.Getter;
 import lombok.Setter;
 import org.hl7.fhir.convertors.igs.r5.testing.TestingR4Convertor;
@@ -347,6 +348,7 @@ public class PublisherFields {
     boolean needsRegen = false;
 
     ValidatorSession validatorSession;
+    ValidatorSettings validatorSettings; // what every validation of the IG's resources is run with
     ValidationPresenter.LanguagePopulationPolicy langPolicy = ValidationPresenter.LanguagePopulationPolicy.NONE;
 
     List<String> testDataFactories;
@@ -401,6 +403,8 @@ public class PublisherFields {
     @Getter @Setter private boolean signatureAsR6;
     // signatures-agent-who: who a signature says signed it (see PublisherSigner.setWho)
     @Getter @Setter private String signatureAgentWho;
+    // signatures-jades: sign as the JAdES proposal has it (see PublisherSigner.jades)
+    @Getter @Setter private boolean signatureJades;
 
     public String packageId() {
         var ig = publishedIg == null ? sourceIg : publishedIg;

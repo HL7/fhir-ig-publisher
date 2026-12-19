@@ -3582,7 +3582,7 @@ public class StructureDefinitionRenderer extends CanonicalRenderer {
       tr.td().ah(sp.getWebPath()).tx(sp.getCode());
       tr.td().ah(Utilities.pathURL(gen.getLink(RenderingContext.KnownLinkType.SPEC, true), "search.html#"+sp.getType().toCode())).tx(sp.getType().toCode());
       // relative links in core search parameter descriptions (e.g. patient.html) point into the base spec
-      tr.td().markdown(ProfileUtilities.processRelativeUrls(sp.getDescription(), "", corePath, context.getResourceNames(), specmaps.isEmpty() ? null : specmaps.get(0).listTargets(), allTargets, false), "description");
+      tr.td().markdown(gen.getProfileUtilities().processRelativeUrls(sp.getDescription(), "", corePath, context.getResourceNames(), allTargets, false), "description");
       tr.td().code(sp.getExpression());
     }
     return new XhtmlComposer(false, true).compose(div.getChildNodes());

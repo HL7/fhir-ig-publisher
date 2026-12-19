@@ -60,7 +60,7 @@ import org.hl7.fhir.utilities.xhtml.HierarchicalTableGenerator;
 import org.hl7.fhir.utilities.xhtml.NodeType;
 import org.hl7.fhir.utilities.xhtml.XhtmlComposer;
 import org.hl7.fhir.utilities.xhtml.XhtmlNode;
-import org.hl7.fhir.validation.BaseValidator;
+import org.hl7.fhir.services.validation.ValidatorSession;
 import org.hl7.fhir.validation.instance.InstanceValidator;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -620,9 +620,7 @@ class PublisherRapidoWatchTest {
   /** a validator whose record of what it has mentioned (statusWarnings) Rapido can read, as in a build */
   private static void validator(PublisherFields pf) throws Exception {
     pf.validator = mock(InstanceValidator.class);
-    Field sw = BaseValidator.class.getDeclaredField("statusWarnings");
-    sw.setAccessible(true);
-    sw.set(pf.validator, new HashSet<String>());
+    pf.validatorSession = new ValidatorSession();
   }
 
   /** Patient/b in the file, with a real element tree (Patient with a name), as loading it again gives */
@@ -816,9 +814,7 @@ class PublisherRapidoWatchTest {
   /** a validator whose record of the definitions it has mentioned can be read */
   private static PublisherFields withValidator(PublisherFields pf) throws Exception {
     pf.validator = mock(InstanceValidator.class);
-    Field fld = BaseValidator.class.getDeclaredField("statusWarnings");
-    fld.setAccessible(true);
-    fld.set(pf.validator, new HashSet<String>());
+    pf.validatorSession = new ValidatorSession();
     return pf;
   }
 

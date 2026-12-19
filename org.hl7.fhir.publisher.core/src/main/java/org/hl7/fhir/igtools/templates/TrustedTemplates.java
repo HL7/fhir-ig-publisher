@@ -26,6 +26,7 @@ public class TrustedTemplates {
     // TEMPLATES.put("fhir.base.template", "HL7/ig-template-base"); // no longer trusted: GG decision, 19-11-2026
     // TEMPLATES.put("fhir.base.template.a", null); // this was a transient template that is no longer supported
     TEMPLATES.put("fhir2.base.template", "HL7/ig-template-base2"); // Lloyd
+    TEMPLATES.put("fhir.experimental.template", "HL7/ig-template-experimental");
     TEMPLATES.put("hl7.base.template", "HL7/ig-template-hl7"); // Lloyd
     TEMPLATES.put("hl7.fhir.template", "HL7/ig-template-fhir"); // Lloyd
     TEMPLATES.put("hl7.au.base.template", "hl7au/hl7.au.base.template"); // Brett
@@ -40,7 +41,7 @@ public class TrustedTemplates {
     TEMPLATES.put("who.fhir.template", "WorldHealthOrganization/smart-ig-template-who"); // Carl
     TEMPLATES.put("who.template.root", "WorldHealthOrganization/smart-ig-template-who"); // Carl
     TEMPLATES.put("hl7.extensions.template", "HL7/ig-template-extensions"); // Lloyd
-// no claimants       TEMPLATES.put("ihe.fhir.template", "IHE/ihe-ig-template");
+    TEMPLATES.put("ihe.fhir.template", "IHE/ihe-ig-template"); // Oliver
     TEMPLATES.put("cqf.fhir.template", "cqframework/cqf-ig-template"); // Bryn Rhodes
 // no claimants       TEMPLATES.put("ans.fr.template", "ansforge/IG-template");
 // no claimants       TEMPLATES.put("ans.cda.fr.template", null);
