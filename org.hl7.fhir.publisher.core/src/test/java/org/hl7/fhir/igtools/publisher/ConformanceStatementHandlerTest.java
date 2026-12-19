@@ -228,21 +228,23 @@ class ConformanceStatementHandlerTest {
 
   @ParameterizedTest
   @CsvSource(value = {
-      "req^unknown | Unable to find actor with id unknown",
-      "req^^unknown | Unable to find matching code in category value set for unknown",
-      "req^actor1,actor1 | Conformance statement has two references to the same actor id actor1",
-      "req^^category1,category1 | Conformance statement has two references to the same category category1",
-      "req^category1 | Unable to find actor with id category1"
+      "req^unknown | Unable to find actor with id unknown - req^unknown",
+      // the handler (a mock) has no requirements-category-vs, so describeMissingCategory says that
+      "req^^unknown | Category 'unknown' can't be used because the IG has no 'requirements-category-vs' parameter naming the value set of categories - conformance statement req^^unknown",
+      "req^actor1,actor1 | Conformance statement has two references to the same actor id actor1 - req^actor1,actor1",
+      "req^^category1,category1 | Conformance statement has two references to the same category category1 - req^^category1,category1",
+      "req^category1 | Unable to find actor with id category1 - req^category1"
   }, delimiter = '|')
   void rejectsInvalidActorAndCategoryReferences(String metadata, String message) {
     ConformanceStatementHandler handler = mock(ConformanceStatementHandler.class);
     when(handler.findActor("actor1")).thenReturn(new ActorDefinition());
     when(handler.findCategory("category1"))
         .thenReturn(new Coding("http://example.org/categories", "category1", "Category 1"));
+    when(handler.describeMissingCategory(anyString())).thenCallRealMethod();
 
     FHIRException exception = assertThrows(FHIRException.class, () -> clause(metadata, handler));
 
-    assertEquals(message + " - " + metadata, exception.getMessage());
+    assertEquals(message, exception.getMessage());
   }
 
   /**

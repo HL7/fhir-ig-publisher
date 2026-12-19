@@ -117,7 +117,7 @@ class ConformanceClause {
         for (String code: categoryList) {
           Coding category = handler.findCategory(code.trim());
           if (category==null)
-            throw new FHIRException("Unable to find matching code in category value set for " + code + " - " + metadata);
+            throw new FHIRException(handler.describeMissingCategory(code.trim()) + " - conformance statement " + metadata);
           else if (categories.contains(category))
             throw new FHIRException("Conformance statement has two references to the same category " + code + " - " + metadata);
           else {

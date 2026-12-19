@@ -21,6 +21,7 @@ package org.hl7.fhir.igtools.publisher;
  */
 
 
+import org.hl7.fhir.services.validation.IResourceValidator;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.MalformedURLException;
@@ -57,7 +58,6 @@ import org.hl7.fhir.model.utilities.ImplicitValueSets;
 import org.hl7.fhir.services.utilities.NamingSystemUtilities;
 import org.hl7.fhir.utilities.UserDataNames;
 import org.hl7.fhir.services.validation.IMessagingServices;
-import org.hl7.fhir.services.validation.IResourceValidator;
 import org.hl7.fhir.services.validation.IValidationPolicyAdvisor;
 import org.hl7.fhir.services.validation.IValidatorResourceFetcher;
 import org.hl7.fhir.services.validation.constants.BindingKind;
@@ -349,8 +349,7 @@ public class ValidationServices implements IValidatorResourceFetcher, IValidatio
   }
 
   @Override
-  public ContainedReferenceValidationPolicy policyForContained(IResourceValidator validator,
-      Object appContext,
+  public ContainedReferenceValidationPolicy policyForContained(IResourceValidator validator, Object appContext,
       StructureDefinition structure,
       ElementDefinition element,
       String containerType,
@@ -660,8 +659,7 @@ public class ValidationServices implements IValidatorResourceFetcher, IValidatio
   }
 
   @Override
-  public EnumSet<CodedContentValidationAction> policyForCodedContent(IResourceValidator validator,
-      Object appContext,
+  public EnumSet<CodedContentValidationAction> policyForCodedContent(IResourceValidator validator, Object appContext,
       String stackPath,
       ElementDefinition definition,
       StructureDefinition structure,
@@ -724,7 +722,7 @@ public class ValidationServices implements IValidatorResourceFetcher, IValidatio
     }
   }
 
-  public Map<String, String> fetchCanonicalResourceVersionMap(IResourceValidator validator, Object appContext, String url) {
+  public Map<String, String> fetchCanonicalResourceVersionMap(Object appContext, String url) {
     Map<String, String> res = new HashMap<>();
     for (Resource r : context.fetchResourceVersions(Resource.class, url)) {
       if (r instanceof CanonicalResource) {        

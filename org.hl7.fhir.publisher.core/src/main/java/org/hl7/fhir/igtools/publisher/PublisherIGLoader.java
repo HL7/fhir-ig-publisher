@@ -175,6 +175,7 @@ public class PublisherIGLoader extends PublisherBase {
     if (settings.getConfigFile() != null) {
       // before anything reads the IG's files: sushi (run next) follows links too, and its errors quote what it read
       // into the log, which the ci-build publishes
+      log("Checking the IG's folder for links to outside it");
       List<String> linksOut = checkNoLinksOut(focusDir());
       checkNoCommittedScripts(focusDir());
       confineFileAccess(focusDir(), linksOut);
@@ -1011,6 +1012,10 @@ public class PublisherIGLoader extends PublisherBase {
             throw new Error("Cannot set signatures-using-r6-method to false with version "+pf.version);
           }
           break;
+        case "signatures-jades":
+          // sign as Josh Mandel's JAdES proposal has it (for discussion): see PublisherSigner.jades
+          pf.setSignatureJades("true".equals(p.getValue()));
+          break;
         case "signatures-agent-who":
           // true: the signer's who is derived from the certificate; false: left as the IG has it;
           // anything else: the agent's who (a reference if it looks like one, otherwise a display)
@@ -1135,6 +1140,7 @@ public class PublisherIGLoader extends PublisherBase {
     }
     pf.pagesDirs.removeAll(missingDirs);
     checkPageResourceDirOverlap();
+    checkPagePreProcessDirOverlap();
     checkFoldersInsideRoot();
 
     logDebugMessage(LogCategory.INIT, "Output: "+ pf.outputDir);
@@ -1400,36 +1406,40 @@ public class PublisherIGLoader extends PublisherBase {
     hs.registerFunction(new TerminologyFunctions.ValidateVSFunction());
     hs.registerFunction(new TerminologyFunctions.TranslateFunction());
 
-    pf.validator = new InstanceValidator(pf.context, hs, pf.context.getXVer(), pf.validatorSession, new ValidatorSettings()); // todo: host services for reference resolution....
-    pf.validator.setAllowXsiLocation(true);
-    pf.validator.setNoBindingMsgSuppressed(true);
-    pf.validator.setNoExtensibleWarnings(!allowExtensibleWarnings);
-    pf.validator.setHintAboutNonMustSupport(pf.hintAboutNonMustSupport);
-    pf.validator.setAnyExtensionsAllowed(pf.anyExtensionsAllowed);
-    pf.validator.setAllowExamples(true);
-    pf.validator.setCrumbTrails(true);
-    pf.validator.setWantCheckSnapshotUnchanged(true);
-    pf.validator.setForPublication(true);
-    pf.validator.setEnforceAggregationOutsideBundles(false);
-    pf.validator.getSettings().setDisplayWarningMode(pf.displayWarnings);
+    pf.validatorSettings = new ValidatorSettings();
+    pf.validator = new InstanceValidator(pf.context, hs, pf.context.getXVer()); // todo: host services for reference resolution....
+    pf.validatorSettings.setAllowXsiLocation(true);
+    pf.validatorSettings.setNoBindingMsgSuppressed(true);
+    pf.validatorSettings.setNoExtensibleWarnings(!allowExtensibleWarnings);
+    pf.validatorSettings.setHintAboutNonMustSupport(pf.hintAboutNonMustSupport);
+    pf.validatorSettings.setAnyExtensionsAllowed(pf.anyExtensionsAllowed);
+    pf.validatorSettings.setAllowExamplesInReferences(true);
+    pf.validatorSettings.setCrumbTrails(true);
+    pf.validatorSettings.setWantCheckSnapshotUnchanged(true);
+    pf.validatorSettings.setForPublication(true);
+    pf.validatorSettings.setEnforceAggregationOutsideBundles(false);
+    // the proposal to leave patient comments out of what a signature signs is being tested at the signatures
+    // connectathon. This will be revisited once the connectathon is over
+    pf.validatorSettings.setSignaturesIgnorePatientComments(true);
+    pf.validatorSettings.setDisplayWarningMode(pf.displayWarnings);
     pf.cu = new ContextUtilities(pf.context, pf.suppressedMappings);
 
-    pf.pvalidator = new ProfileValidator(pf.context, pf.validator.getSettings(), pf.context.getXVer(), pf.validatorSession);
-    pf.csvalidator = new CodeSystemValidator(pf.context, pf.validator.getSettings(), pf.context.getXVer(), pf.validatorSession);
+    pf.pvalidator = new ProfileValidator(pf.context, pf.context.getXVer());
+    pf.csvalidator = new CodeSystemValidator(pf.context, pf.context.getXVer());
     pf.pvalidator.setCheckAggregation(pf.checkAggregation);
-    pf.validator.setShowMessagesFromReferences(pf.showReferenceMessages);
-    pf.validator.getExtensionDomains().addAll(extensionDomains);
-    pf.validator.setNoExperimentalContent(pf.noExperimentalContent);
-    pf.validator.setFhirPathTypesCaseInsensitive(pf.fhirPathTypesCaseInsensitive);
-    pf.validator.getExtensionDomains().add(ExtensionDefinitions.EXT_PRIVATE_BASE);
+    pf.validatorSettings.setShowMessagesFromReferences(pf.showReferenceMessages);
+    pf.validatorSettings.getExtensionDomains().addAll(extensionDomains);
+    pf.validatorSettings.setNoExperimentalContent(pf.noExperimentalContent);
+    pf.validatorSettings.setFhirPathTypesCaseInsensitive(pf.fhirPathTypesCaseInsensitive);
+    pf.validatorSettings.getExtensionDomains().add(ExtensionDefinitions.EXT_PRIVATE_BASE);
     pf.validationFetcher = new ValidationServices(pf.context, pf.igpkp, pf.sourceIg, pf.fileList, pf.npmList, pf.bundleReferencesResolve, pf.specMaps, pf.linkSpecMaps, pf.module, allLangs());
     pf.validator.setFetcher(pf.validationFetcher);
     pf.validator.setPolicyAdvisor(pf.validationFetcher);
 
     if (!pf.generateVersions.isEmpty()) {
       Collections.sort(pf.generateVersions);
-      pf.validator.getSettings().setMinVersion(VersionUtilities.getMajMin(pf.generateVersions.get(0)));
-      pf.validator.getSettings().setMaxVersion(VersionUtilities.getMajMin(pf.generateVersions.get(pf.generateVersions.size()-1)));
+      pf.validatorSettings.setMinVersion(VersionUtilities.getMajMin(pf.generateVersions.get(0)));
+      pf.validatorSettings.setMaxVersion(VersionUtilities.getMajMin(pf.generateVersions.get(pf.generateVersions.size()-1)));
     }
 
     pf.otherFilesStartup.add(Utilities.path(pf.tempDir, "_data"));
@@ -2328,7 +2338,7 @@ public class PublisherIGLoader extends PublisherBase {
   private void confineFileAccess(String root, List<String> linksOut) throws IOException {
     List<String> paths = confinedPaths(settings.getMode(), root, linksOut, pf.pcm == null ? null : pf.pcm.getFolder(), settings.getPackageCacheFolder(),
         settings.getPackagesFolder(), settings.getSourceDir(), settings.getDestDir(), FhirSettings.getFilePath());
-    ManagedFileAccess.setAllowedPaths(withCanonicalNames(paths));
+    ManagedFileAccess.setAllowedPaths(paths);
     if (paths != null) {
       log("File access limited to the folders: "+String.join(", ", ManagedFileAccess.getAllowedPaths()));
     }
@@ -2347,40 +2357,8 @@ public class PublisherIGLoader extends PublisherBase {
     if (folders.isEmpty()) {
       return;
     }
-    ManagedFileAccess.addAllowedPaths(withCanonicalNames(folders));
+    ManagedFileAccess.addAllowedPaths(folders);
     log("File access also allowed to the template folders in ig.ini: "+String.join(", ", folders));
-  }
-
-  /**
-   * The folders, and each one also by the name File.getCanonicalPath() gives it, where that's different. On Windows with
-   * Java 24+, a folder on a mapped drive (K:\ig) is canonically its share (\\server\share\ig), and the publisher lists
-   * files by their canonical path (SimpleFetcher), so they were refused as outside the allowed folders. It's the same
-   * folder under the name the file system gives it, so nothing more is allowed.
-   * <p>
-   * Core 7.0.11 does this in ManagedFileAccess itself (and drops the duplicates); this is for the core releases before it
-   *
-   * @return null if folders is null (file access isn't limited)
-   */
-  static List<String> withCanonicalNames(List<String> folders) {
-    if (folders == null) {
-      return null;
-    }
-    List<String> res = new ArrayList<>(folders);
-    for (String folder : folders) {
-      try {
-        File f = ManagedFileAccess.file(folder);
-        if (f.isDirectory()) {
-          String canonical = f.getCanonicalPath();
-          // where the canonical name is the real path (as for a symbolic link), ManagedFileAccess has it already
-          if (!res.contains(canonical) && !canonical.equals(f.toPath().toRealPath().toString())) {
-            res.add(canonical);
-          }
-        }
-      } catch (IOException | SecurityException e) {
-        // the folder is allowed by its own name, as before
-      }
-    }
-    return res;
   }
 
   /**
@@ -2446,9 +2424,9 @@ public class PublisherIGLoader extends PublisherBase {
   }
 
   /**
-   * Scripts and programs committed to the IG's repository (see CommittedScriptPermission): for now, they don't stop the
-   * build. Those in the root folder that the user hasn't accepted are an error in qa.html (saying they will be refused
-   * in a future version); those in sub-folders, or accepted, are a warning.
+   * Scripts and programs committed to the IG's repository (see CommittedScriptPermission): those in the root folder
+   * stop the ci-build. Locally, for now, those in the root folder that the user hasn't accepted are an error in qa.html
+   * (saying the local build will stop in a future version); those in sub-folders, or accepted, are a warning.
    *
    * Not checked in a publication run (the -publish build, or a build marked -publish-process, such as the draft
    * build): the publication process never runs the IG's scripts, and by then it's too late for the editors to act on
@@ -2459,7 +2437,12 @@ public class PublisherIGLoader extends PublisherBase {
       log("Committed scripts and programs are not checked in a publication run");
       return;
     }
-    CommittedScriptPermission.check(CommittedScriptPermission.findScripts(root), root, settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD,
+    log("Checking the IG's repository for scripts and programs");
+    List<String> scripts = CommittedScriptPermission.findScripts(root, msg -> {
+      log("Warning: "+msg);
+      pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.INFORMATIONAL, "ImplementationGuide", msg, ValidationMessage.IssueSeverity.WARNING));
+    });
+    CommittedScriptPermission.check(scripts, root,settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD,
         settings.isAllowCommittedScripts(), FhirSettings.getFilePath(), msg -> {
           log("Warning: "+msg);
           pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.SECURITY, "ImplementationGuide", msg, ValidationMessage.IssueSeverity.WARNING));
@@ -2851,7 +2834,9 @@ public class PublisherIGLoader extends PublisherBase {
     loadTranslationSupplements(igf);
 
     checkCustomResourceExamples();
-    pf.context.getCutils().setMasterSourceNames(pf.specMaps.get(0).getTargets());
+    for (SpecMapManager map : this.pf.specMaps) {
+      pf.context.getCutils().getTargetPageSets().add(map.asTargetPageSet());
+    }
     pf.context.getCutils().setLocalFileNames(pageTargets());
 
     loadConformance1(true);
@@ -3109,6 +3094,9 @@ public class PublisherIGLoader extends PublisherBase {
     pf.rc.setShowSummaryTable(false);
     pf.rc.setInferResourceConformance(pf.inferResourceConformance);
     pf.rc.setWcagConformant(pf.isWcagConformant());
+    for (SpecMapManager map : this.pf.specMaps) {
+      pf.rc.getProfileUtilities().getTargetPageSets().add(map.asTargetPageSet());
+    }
     // resources aren't structurally changed once they are loaded, so analysis done while rendering them can be kept
     pf.rc.setCacheResourceAnalysis(true);
     for (FetchedFile f : pf.fileList) {
@@ -3214,7 +3202,7 @@ public class PublisherIGLoader extends PublisherBase {
               }
               if (rg.hasDescription()) {
                 String desc = rg.getDescription();
-                String descNew = ProfileUtilities.processRelativeUrls(desc, "", this.pf.igpkp.specPath(), this.pf.context.getResourceNames(), this.pf.specMaps.get(0).getTargets(), pageTargets(), false);
+                String descNew = pf.rc.getProfileUtilities().processRelativeUrls(desc, "", this.pf.igpkp.specPath(), this.pf.context.getResourceNames(), pageTargets(), false);
                 if (!desc.equals(descNew)) {
                   rg.setDescription(descNew);
                   //                System.out.println("change\r\n"+desc+"\r\nto\r\n"+descNew);
@@ -4846,7 +4834,9 @@ public class PublisherIGLoader extends PublisherBase {
       // the file is in a folder that is both a template pre-process folder and a path-pages folder, so it's copied
       // to the temp directory twice: once under _includes (so it can be the target of a jekyll include) and once in
       // the root (so jekyll renders it as a page). Rather than loading the file a second time, which would put it in
-      // pf.fileList twice, we register the page copy as an additional output on the file we already have
+      // pf.fileList twice, we register the page copy as an additional output on the file we already have. The root copy
+      // is unprocessed source (for markdown, the author's .md lands in the output as is), so
+      // checkPagePreProcessDirOverlap() warns the user about the underlying configuration
       pre.addOutput(file.getRelativePath(), FetchedFile.PROCESS_NONE, null);
       pf.altMap.put("page/"+file.getPath(), pre);
       return false;
@@ -4878,6 +4868,28 @@ public class PublisherIGLoader extends PublisherBase {
           log(msg);
           pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.BUSINESSRULE,
               "ImplementationGuide.definition.parameter", msg, ValidationMessage.IssueSeverity.WARNING));
+        }
+      }
+    }
+  }
+
+  /**
+   * A folder that is both a template pre-process folder (input/pagecontent, input/pages, input/intro-notes etc, which the
+   * template sends to _includes) and a path-pages folder has its files copied to the output a second time, unprocessed
+   * (see loadPage()). For a markdown page that publishes the author's source - liquid, comments and all - next to the
+   * page generated from it, and the html inspector reports it. The pre-process folders are already handled by the
+   * template, so the path-pages entry is a mistake
+   */
+  private void checkPagePreProcessDirOverlap() {
+    for (String p : pf.pagesDirs) {
+      for (String pp : pf.prePagesDirs) {
+        if (p.equals(pp) || p.startsWith(pp + File.separator) || pp.startsWith(p + File.separator)) {
+          String msg = "The folder "+relativeDir(p)+" is a page folder (path-pages), and "+relativeDir(pp)+" is processed by the template already. "+
+             "The files in it will also be copied to the output unprocessed (e.g. a page's source markdown, as a .md file next to the generated page). "+
+             "Remove the path-pages parameter for "+relativeDir(p);
+          log(msg);
+          pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.BUSINESSRULE,
+              "ImplementationGuide.definition.parameter", msg, ValidationMessage.IssueSeverity.WARNING).setMessageId("IG_PAGES_PRE_PROCESS_OVERLAP"));
         }
       }
     }

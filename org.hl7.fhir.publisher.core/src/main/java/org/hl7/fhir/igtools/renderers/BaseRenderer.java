@@ -176,7 +176,7 @@ public class BaseRenderer implements IMarkdownProcessor {
         i--;
       }
     }
-    text = ProfileUtilities.processRelativeUrls(text, "", corePath, context.getResourceNames(), specmaps.get(0).listTargets(), allTargets, false);
+    text = gen.getProfileUtilities().processRelativeUrls(text, "", corePath, context.getResourceNames(), allTargets, false);
     // 3. markdown
     return text;
   }

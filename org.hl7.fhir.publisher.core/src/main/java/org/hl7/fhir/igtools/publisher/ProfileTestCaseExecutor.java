@@ -1,5 +1,8 @@
 package org.hl7.fhir.igtools.publisher;
 
+import org.hl7.fhir.validation.ValidatorSettings;
+import org.hl7.fhir.services.validation.ValidatorSession;
+import org.hl7.fhir.validation.ValidationFrame;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -50,10 +53,14 @@ public class ProfileTestCaseExecutor {
   private String rootDir;
   private SimpleWorkerContext context;
   private InstanceValidator validator;
+  private ValidatorSettings settings;
+  private ValidatorSession session;
   private List<FetchedFile> files;
   private String localDir;
 
-  public ProfileTestCaseExecutor(String rootDir, SimpleWorkerContext context, InstanceValidator validator, List<FetchedFile> files) {
+  public ProfileTestCaseExecutor(String rootDir, SimpleWorkerContext context, InstanceValidator validator, ValidatorSettings settings, ValidatorSession session, List<FetchedFile> files) {
+    this.settings = settings;
+    this.session = session;
     this.rootDir = rootDir;
     this.context = context;
     this.validator = validator;
@@ -111,7 +118,7 @@ public class ProfileTestCaseExecutor {
     profiles.add(profile.profile);
     
     FhirFormat fmt = tc.asString("source").contains(".xml") ? FhirFormat.XML : FhirFormat.JSON;
-    validator.validate(null, messages, cnt, fmt, profiles);
+    validator.validate(new ValidationFrame(settings, session, messages), cnt, fmt, profiles);
     boolean passes = true;
     for (ValidationMessage vm : messages) {
       passes = passes && !vm.isError();
