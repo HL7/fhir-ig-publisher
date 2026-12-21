@@ -24,6 +24,7 @@ import org.hl7.fhir.igtools.publisher.realm.RealmBusinessRules;
 import org.hl7.fhir.igtools.publisher.realm.USRealmBusinessRules;
 import org.hl7.fhir.igtools.renderers.ValidationPresenter;
 import org.hl7.fhir.igtools.spreadsheets.IgSpreadsheetParser;
+import org.hl7.fhir.utilities.MappingSpace;
 import org.hl7.fhir.igtools.templates.TemplateManager;
 import org.hl7.fhir.igtools.templates.TrustedTemplates;
 import org.hl7.fhir.model.Base;
@@ -60,6 +61,7 @@ import org.hl7.fhir.services.renderers.utils.RenderingContext;
 import org.hl7.fhir.services.terminology.TerminologyFunctions;
 import org.hl7.fhir.services.testfactory.TestDataFactory;
 import org.hl7.fhir.model.tools.ExtensionConstants;
+import org.hl7.fhir.utilities.UserDataNames;
 import org.hl7.fhir.utilities.*;
 import org.hl7.fhir.utilities.filesystem.CSFile;
 import org.hl7.fhir.utilities.filesystem.ManagedFileAccess;
@@ -255,7 +257,7 @@ public class PublisherIGLoader extends PublisherBase {
               String t = line.trim();
               if (t.contains("@npm:"))
                 t = StringUtils.substringAfter(t, "@npm:");
-
+              
               if (t.contains(":")) {
                 String name = t.substring(0, t.indexOf(":")).trim();
                 String value = t.substring(t.indexOf(":")+1).trim();
@@ -995,9 +997,7 @@ public class PublisherIGLoader extends PublisherBase {
           keepTranslationsWhenTranslating = "preserve".equals(p.getValue());
           break;
         case "lang-pack":
-        case "lang-pack-global":
-        case "globalLanguagePack":
-          applyLanguagePackParameter(pc, p.getValue());
+          pf.setLanguagePack("true".equals(p.getValue()));
           break;
         case "wcag-conformant":
           pf.setWcagConformant("true".equals(p.getValue()));
@@ -2084,16 +2084,16 @@ public class PublisherIGLoader extends PublisherBase {
   }
 
   /**
-   * Incubator IGs define candidate resources for a future version of FHIR (as additional resources),
-   * and java code has been generated for them into the core library (org.hl7.fhir.r5.igs.*). The
-   * incubator-ig parameter (which can repeat) takes a code from the list of incubator IGs that code
-   * has been prepared for. For each such IG this registers the generated parsers with the core
-   * parsers (overriding the base-specification definitions), collects the definition package(s) to
-   * load into the context (see loadIncubatorPackage), and registers the IG's hand-written renderers
-   * on the publisher's RendererFactory - so that the publisher parses, resolves and renders the
+   * Incubator IGs define candidate resources for a future version of FHIR (as additional resources), 
+   * and java code has been generated for them into the core library (org.hl7.fhir.r5.igs.*). The 
+   * incubator-ig parameter (which can repeat) takes a code from the list of incubator IGs that code 
+   * has been prepared for. For each such IG this registers the generated parsers with the core 
+   * parsers (overriding the base-specification definitions), collects the definition package(s) to 
+   * load into the context (see loadIncubatorPackage), and registers the IG's hand-written renderers 
+   * on the publisher's RendererFactory - so that the publisher parses, resolves and renders the 
    * incubator version of the resources rather than the base specification version.
-   *
-   * Codes currently supported:
+   * 
+   * Codes currently supported: 
    *   hl7.fhir.uv.testing - the FHIR Testing IG (TestPlan, TestScript, TestReport). Accepted, but now a
    *     no-op: the Testing IG is always in scope (model context, renderers and version convertors)
    */
@@ -2116,8 +2116,8 @@ public class PublisherIGLoader extends PublisherBase {
   }
 
   /**
-   * As well as registering the generated code for an incubator IG (see registerIncubatorIG), the
-   * package that contains the definitions that the code was generated from is loaded into the
+   * As well as registering the generated code for an incubator IG (see registerIncubatorIG), the 
+   * package that contains the definitions that the code was generated from is loaded into the 
    * context (once it exists), so that the definitions in the context agree with the generated code
    */
   private void loadIncubatorPackage(String pid) throws Exception {
@@ -4494,7 +4494,22 @@ public class PublisherIGLoader extends PublisherBase {
       } else if (Utilities.existsInList(rtype, "po", "xliff", "json")) {
         System.out.println("Ignoring file "+f.getAbsolutePath()+" - unknown format '"+ext+"'. Allowed = po, xliff, json");
       } else {
-        CanonicalResource cr = resolveTranslationSupplementSource(f, rtype, id, ext);
+        CanonicalResource cr;
+        try {
+          cr = resolveTranslationSupplementSource(f, rtype, id, ext);
+        } catch (FHIRException | IOException | ParserConfigurationException | SAXException e) {
+          FetchedFile ff = new FetchedFile(f.getAbsolutePath().substring(this.pf.rootDir.length()+1));
+          ff.setPath(f.getCanonicalPath());
+          ff.setName(SimpleFetcher.fileTitle(f.getCanonicalPath()));
+          ff.setTime(f.lastModified());
+          ff.setFolder(false);
+          ff.setContentType(ext);
+          ff.getErrors().add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.INVALID,
+              f.getName(), "Unable to resolve translation source: " + e.getMessage(), ValidationMessage.IssueSeverity.ERROR));
+          pf.resourceFileNames.add(ff.getPath());
+          addFile(ff, true);
+          return;
+        }
         if (cr == null) {
           System.out.println("Ignoring file "+f.getAbsolutePath()+" - the resource "+rtype+"/"+id+" is not known");
         } else {
@@ -4606,23 +4621,6 @@ public class PublisherIGLoader extends PublisherBase {
     return reference;
   }
 
-  void applyLanguagePackParameter(String name, String value) {
-    switch (name) {
-      case "lang-pack":
-        pf.setLanguagePack("true".equals(value));
-        break;
-      case "globalLanguagePack":
-      case "lang-pack-global":
-        if (!"true".equals(value) && !"false".equals(value)) {
-          throw new FHIRException("Unknown value for '" + name + "': '" + value + "'; expected true or false");
-        }
-        pf.setGlobalLanguagePack("true".equals(value));
-        break;
-      default:
-        throw new IllegalArgumentException("Unknown language pack parameter: " + name);
-    }
-  }
-
   private CodeSystem makeSupplement(CanonicalResource res, boolean content) {
     String id = "cs-"+ pf.defaultTranslationLang +"-"+res.getId();
     CodeSystem supplement = new CodeSystem();
@@ -4638,11 +4636,8 @@ public class PublisherIGLoader extends PublisherBase {
     supplement.setContactList(pf.sourceIg.getContactList());
     supplement.setCopyright(pf.sourceIg.getCopyright());
 
-    if (pf.isLanguagePack() || pf.isGlobalLanguagePack()) {
+    if (pf.isLanguagePack()) {
       supplement.addExtension(ExtensionDefinitions.EXT_SUPPL_TYPE, new CodeType("lang-pack"));
-      if (pf.isGlobalLanguagePack()) {
-        supplement.addExtension(ExtensionDefinitions.EXT_SUPPL_GLOBAL, new BooleanType(true));
-      }
     }
 
     supplement.setName(res.getName());

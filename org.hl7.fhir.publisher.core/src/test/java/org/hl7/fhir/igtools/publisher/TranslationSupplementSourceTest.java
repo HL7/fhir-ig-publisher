@@ -1,6 +1,7 @@
 package org.hl7.fhir.igtools.publisher;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
@@ -21,6 +22,7 @@ import org.hl7.fhir.utilities.Utilities;
 import org.hl7.fhir.utilities.i18n.LanguageFileProducer.TranslationUnit;
 import org.hl7.fhir.utilities.json.model.JsonObject;
 import org.hl7.fhir.utilities.json.parser.JsonParser;
+import org.hl7.fhir.utilities.validation.ValidationMessage.IssueSeverity;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -133,6 +135,64 @@ class TranslationSupplementSourceTest {
     Path file = translation("xliff", URL + "|2.1.1");
     Files.writeString(file, Files.readString(file).replace("xmlns:fhir=", "xmlns:meta=").replace("fhir:sourceCanonical=", "meta:sourceCanonical="));
     assertSame(intended, resolve(file, "xliff"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"po", "json", "xliff"})
+  void malformedSourceIsReportedOnTheInputFile(String format) throws Exception {
+    Path file = translation(format, URL);
+
+    FetchedFile fetched = loadForQa(file);
+
+    assertEquals(file.toFile().getCanonicalPath(), fetched.getPath());
+    assertEquals(1, fetched.getErrors().size());
+    assertEquals(IssueSeverity.ERROR, fetched.getErrors().get(0).getLevel());
+    assertEquals(file.getFileName().toString(), fetched.getErrors().get(0).getLocation());
+    assertEquals(0, fetched.getResources().size());
+    verify(context, never()).fetchResourceById("CodeSystem", "source");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"po", "json", "xliff"})
+  void unavailableSourceIsAFileQaErrorWithoutFallback(String format) throws Exception {
+    Path file = translation(format, URL + "|2.1.1");
+
+    FetchedFile fetched = loadForQa(file);
+
+    assertEquals(1, fetched.getErrors().size());
+    assertEquals(IssueSeverity.ERROR, fetched.getErrors().get(0).getLevel());
+    verify(context, never()).fetchResourceById("CodeSystem", "source");
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"json", "xliff"})
+  void malformedMetadataDocumentIsAFileQaError(String format) throws Exception {
+    Path file = temp.resolve("CodeSystem-source." + format);
+    Files.writeString(file, format.equals("json") ? "{" : "<xliff");
+
+    assertEquals(IssueSeverity.ERROR, loadForQa(file).getErrors().get(0).getLevel());
+  }
+
+  @Test
+  void invalidSourceDoesNotStopTheNextTranslationFile() throws Exception {
+    Path file = translation("po", URL);
+    loadForQa(file);
+    Path next = temp.resolve("CodeSystem-next.po");
+    Files.writeString(next, "# en -> cs\n");
+
+    Method load = PublisherIGLoader.class.getDeclaredMethod("loadTranslationSupplement", java.io.File.class);
+    load.setAccessible(true);
+    assertDoesNotThrow(() -> load.invoke(loader, next.toFile()));
+
+    verify(context).fetchResourceById("CodeSystem", "next");
+  }
+
+  private FetchedFile loadForQa(Path file) throws Exception {
+    loader.pf.rootDir = temp.toString();
+    Method load = PublisherIGLoader.class.getDeclaredMethod("loadTranslationSupplement", java.io.File.class);
+    load.setAccessible(true);
+    assertDoesNotThrow(() -> load.invoke(loader, file.toFile()));
+    return loader.pf.fileList.get(loader.pf.fileList.size() - 1);
   }
 
   private Object resolve(Path file, String format) throws Exception {
