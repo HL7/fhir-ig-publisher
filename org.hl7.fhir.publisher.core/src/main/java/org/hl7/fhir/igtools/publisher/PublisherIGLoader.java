@@ -997,7 +997,8 @@ public class PublisherIGLoader extends PublisherBase {
           keepTranslationsWhenTranslating = "preserve".equals(p.getValue());
           break;
         case "lang-pack":
-          pf.setLanguagePack("true".equals(p.getValue()));
+        case "lang-pack-global":
+          applyLanguagePackParameter(pc, p.getValue());
           break;
         case "wcag-conformant":
           pf.setWcagConformant("true".equals(p.getValue()));
@@ -4543,6 +4544,22 @@ public class PublisherIGLoader extends PublisherBase {
     }
   }
 
+  void applyLanguagePackParameter(String name, String value) {
+    switch (name) {
+      case "lang-pack":
+        pf.setLanguagePack("true".equals(value));
+        break;
+      case "lang-pack-global":
+        if (!"true".equals(value) && !"false".equals(value)) {
+          throw new FHIRException("Unknown value for '" + name + "': '" + value + "'; expected true or false");
+        }
+        pf.setGlobalLanguagePack("true".equals(value));
+        break;
+      default:
+        throw new IllegalArgumentException("Unknown language pack parameter: " + name);
+    }
+  }
+
   private CodeSystem makeSupplement(CanonicalResource res, boolean content) {
     String id = "cs-"+ pf.defaultTranslationLang +"-"+res.getId();
     CodeSystem supplement = new CodeSystem();
@@ -4558,8 +4575,11 @@ public class PublisherIGLoader extends PublisherBase {
     supplement.setContactList(pf.sourceIg.getContactList());
     supplement.setCopyright(pf.sourceIg.getCopyright());
 
-    if (pf.isLanguagePack()) {
+    if (pf.isLanguagePack() || pf.isGlobalLanguagePack()) {
       supplement.addExtension(ExtensionDefinitions.EXT_SUPPL_TYPE, new CodeType("lang-pack"));
+      if (pf.isGlobalLanguagePack()) {
+        supplement.addExtension(ExtensionDefinitions.EXT_SUPPL_GLOBAL, new BooleanType(true));
+      }
     }
 
     supplement.setName(res.getName());

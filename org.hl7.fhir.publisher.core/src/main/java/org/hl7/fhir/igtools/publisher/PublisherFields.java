@@ -397,6 +397,7 @@ public class PublisherFields {
     @Getter private List<String> exemptHtmlPatterns = new ArrayList<>();
     Resolver.IReferenceResolver resolver;
     @Getter @Setter private boolean languagePack;
+    @Getter @Setter private boolean globalLanguagePack;
     @Getter @Setter private boolean wcagConformant;
     @Getter @Setter private boolean signatureAsR6;
     // signatures-agent-who: who a signature says signed it (see PublisherSigner.setWho)
