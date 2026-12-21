@@ -432,12 +432,14 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         new ProfileTestCaseExecutor(pf.rootDir, pf.context, pf.validator, pf.validatorSettings, pf.validatorSession, pf.fileList).execute(s);
       }
       if (!pf.changeList.isEmpty()) {
+        ValueSet languages = pf.context.fetchResource(ValueSet.class, "http://hl7.org/fhir/ValueSet/languages");
+        JsonArray languageMetadata = generateLanguageMetadata(allLangs(), loadLanguagesCsv(), languages);
         if (isNewML()) {
           for (String l : allLangs()) {
-            generateSummaryOutputsAfter(l, pf.rcLangs.get(l));
+            generateSummaryOutputsAfter(l, pf.rcLangs.get(l), languageMetadata);
           }
         } else {
-          generateSummaryOutputsAfter(null, pf.rc);
+          generateSummaryOutputsAfter(null, pf.rc, languageMetadata);
         }
       }
       pf.template.rapidoSummary();
@@ -3566,7 +3568,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
   }
 
-  private void generateSummaryOutputsAfter(String lang, RenderingContext rc) throws Exception {
+  private void generateSummaryOutputsAfter(String lang, RenderingContext rc, JsonArray languageMetadata) throws Exception {
     log("Generating Summary Outputs"+(lang == null?"": " ("+lang+")"));
     generateResourceReferences(lang);
 
@@ -3918,8 +3920,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     }
     data.add("hasTranslations", pf.hasTranslations);
     data.add("defLang", pf.defaultTranslationLang);
-    ValueSet vs = pf.context.fetchResource(ValueSet.class, "http://hl7.org/fhir/ValueSet/languages");
-    data.add("langs", generateLanguageMetadata(allLangs(), loadLanguagesCsv(), vs));
+    data.add("langs", languageMetadata);
 
     json = org.hl7.fhir.utilities.json.parser.JsonParser.compose(data, true);
     FileUtilities.stringToFile(json, Utilities.path(pf.tempDir, "_data", "languages.json"));
@@ -3989,7 +3990,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       return displays;
     }
     Map<String, CodeSystem> latest = new TreeMap<>();
-    for (CodeSystem supplement : pf.context.fetchResourcesByType(CodeSystem.class)) {
+    for (CodeSystem supplement : pf.context.fetchSupplementsFor("urn:ietf:bcp:47", null)) {
       // There is no BCP 47 version attached to this metadata: do not apply version-specific packs.
       if (supplement.hasUrl() && supplement.getContent() == Enumerations.CodeSystemContentMode.SUPPLEMENT
           && "urn:ietf:bcp:47".equals(supplement.getSupplements())) {

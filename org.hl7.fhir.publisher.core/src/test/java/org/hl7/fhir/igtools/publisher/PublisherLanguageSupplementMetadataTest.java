@@ -3,16 +3,23 @@ package org.hl7.fhir.igtools.publisher;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 import java.util.List;
 import java.util.Map;
 
 import org.hl7.fhir.model.ModelContext;
 import org.hl7.fhir.model.core.BooleanType;
+import org.hl7.fhir.model.core.CanonicalResource;
 import org.hl7.fhir.model.core.CodeSystem;
 import org.hl7.fhir.model.core.CodeType;
 import org.hl7.fhir.model.core.Enumerations.CodeSystemContentMode;
+import org.hl7.fhir.model.core.PackageInformation;
 import org.hl7.fhir.model.core.ValueSet;
+import org.hl7.fhir.services.context.CanonicalResourceProxy;
 import org.hl7.fhir.standalone.context.SimpleWorkerContext;
 import org.hl7.fhir.utilities.json.model.JsonArray;
 import org.hl7.fhir.utilities.json.model.JsonObject;
@@ -30,10 +37,30 @@ class PublisherLanguageSupplementMetadataTest {
   @BeforeEach
   void setup() throws Exception {
     PublisherFields fields = new PublisherFields();
-    fields.context = new SimpleWorkerContext.SimpleWorkerContextBuilder(ModelContext.fullCoreContext()).fromNothing();
+    fields.context = spy(new SimpleWorkerContext.SimpleWorkerContextBuilder(ModelContext.fullCoreContext()).fromNothing());
     context = fields.context;
     context.setAllowLoadingDuplicates(true);
     generator.setPf(fields);
+  }
+
+  @Test
+  void languageMetadataUsesOnlyTheSupplementIndex() throws Exception {
+    context.registerResourceFromPackage(new CanonicalResourceProxy("CodeSystem", "unrelated",
+        "https://example.org/CodeSystem/unrelated", "1.0.0", null, null, "complete") {
+      @Override
+      public CanonicalResource loadResource() {
+        throw new AssertionError("Language metadata must not load unrelated CodeSystems");
+      }
+    }, new PackageInformation("example.unrelated", "1.0.0", "6.0.0", null));
+    CodeSystem pack = supplement("1.0.0", true);
+    name(pack, "en", "cs", "angličtina");
+    context.cacheResource(pack);
+
+    JsonArray languages = generate(english(), null);
+
+    assertEquals("angličtina", language(languages, "en").asString("display-cs"));
+    verify(context, times(1)).fetchSupplementsFor(SYSTEM, null);
+    verify(context, never()).fetchResourcesByType(CodeSystem.class);
   }
 
   @Test
