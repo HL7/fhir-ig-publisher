@@ -73,4 +73,15 @@ class UnusedHeapTest {
     long memory = UnusedHeap.machineMemory();
     assertTrue(memory > 256L * MB && memory < Long.MAX_VALUE, () -> "memory is " + memory);
   }
+
+  @Test
+  void theDecisionUsesTheMemoryOfThisMachineAndTheLargestHeap() {
+    boolean memoryIsShort = UnusedHeap.isMemoryShort(UnusedHeap.machineMemory(), Runtime.getRuntime().maxMemory());
+    HotSpotDiagnosticMXBean jvm = ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class);
+    String max = jvm.getVMOption("MaxHeapFreeRatio").getValue();
+
+    try (UnusedHeap unused = UnusedHeap.releaseIfMemoryIsShort()) {
+      assertEquals(memoryIsShort ? "10" : max, jvm.getVMOption("MaxHeapFreeRatio").getValue());
+    }
+  }
 }
