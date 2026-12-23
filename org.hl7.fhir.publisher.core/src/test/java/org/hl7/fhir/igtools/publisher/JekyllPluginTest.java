@@ -68,14 +68,14 @@ class JekyllPluginTest {
     // liquid's cycle tells its uses on a page apart by the parsed template
     write("_includes/cycle.xhtml", "{% cycle include.a, include.b %} " + LARGE);
     write("cycle.html", "---\n---\n{% for i in (1..4) %}{% include cycle.xhtml a='odd' b='even' %}{% endfor %}");
-    // jekyll leaves out the front matter of a page that's rendered already, because it has kept its template (folders come first)
-    write("relative.html", "---\n---\n{% include_relative d/page.html %}");
-    write("d/page.html", "---\ntitle: P\n---\npage");
+    // jekyll leaves out the front matter of a page that's rendered already, because it has kept its template
+    write("relative.html", "---\n---\n{% include_relative page.html %}");
+    write("page.html", "---\ntitle: P\n---\npage {{'x' | upcase}}");
     write("z.html", "---\n---\n{% for p in site.pages %}{{p.name}}: {{p.content}}{% endfor %}");
     Map<String, String> expected = files(jekyll("without", PublisherGenerator.JEKYLL_CONFIG));
     assertEquals(8, expected.size());
     assertTrue(expected.get("z.html").contains("a.html: <p>once A</p>"));
-    assertEquals("page", expected.get("relative.html"));
+    assertEquals("page X", expected.get("relative.html"));
     assertEquals("odd even odd even", expected.get("cycle.html").replace(LARGE, "").trim());
     assertEquals(expected, files(jekyll("with", withPlugin())));
   }
