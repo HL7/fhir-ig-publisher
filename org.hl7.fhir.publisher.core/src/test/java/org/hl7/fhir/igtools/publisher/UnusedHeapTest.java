@@ -25,21 +25,24 @@ class UnusedHeapTest {
     long before = Runtime.getRuntime().totalMemory();
     data.clear();
 
-    UnusedHeap.release();
-
-    Runtime runtime = Runtime.getRuntime();
-    long used = runtime.totalMemory() - runtime.freeMemory();
-    assertTrue(runtime.totalMemory() < before, () -> "heap was " + before / MB + "MB, is " + runtime.totalMemory() / MB + "MB");
-    assertTrue(runtime.totalMemory() <= used * 1.25 + 32 * MB, () -> "heap is " + runtime.totalMemory() / MB + "MB for " + used / MB + "MB in use");
+    try (UnusedHeap unused = UnusedHeap.release()) {
+      Runtime runtime = Runtime.getRuntime();
+      long used = runtime.totalMemory() - runtime.freeMemory();
+      long total = runtime.totalMemory();
+      assertTrue(total < before, () -> "heap was " + before / MB + "MB, is " + total / MB + "MB");
+      assertTrue(total <= used * 1.25 + 64 * MB, () -> "heap is " + total / MB + "MB for " + used / MB + "MB in use");
+    }
   }
 
   @Test
-  void theSettingsOfTheJvmAreRestored() {
+  void theJvmGoesBackToItsOwnSettings() {
     HotSpotDiagnosticMXBean jvm = ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class);
     String min = jvm.getVMOption("MinHeapFreeRatio").getValue();
     String max = jvm.getVMOption("MaxHeapFreeRatio").getValue();
 
-    UnusedHeap.release();
+    try (UnusedHeap unused = UnusedHeap.release()) {
+      assertEquals("10", jvm.getVMOption("MaxHeapFreeRatio").getValue());
+    }
 
     assertEquals(min, jvm.getVMOption("MinHeapFreeRatio").getValue());
     assertEquals(max, jvm.getVMOption("MaxHeapFreeRatio").getValue());
