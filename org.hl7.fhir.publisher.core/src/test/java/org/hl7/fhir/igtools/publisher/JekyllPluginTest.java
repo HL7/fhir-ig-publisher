@@ -24,12 +24,15 @@ class JekyllPluginTest {
   /** says what jekyll still holds when all the pages are rendered */
   private static final String REPORT = """
       Jekyll::Hooks.register :site, :post_render do |site|
-        held = site.pages.select { |p| p.instance_variable_get(:@output) }.map(&:name)
-        includes = site.inclusions.values.select { |i| i.instance_variable_get(:@template) }.map(&:name)
-        cached = site.liquid_renderer.cache.keys
-        puts "HELD pages=#{held.sort} includes=#{includes.sort} templates=#{cached.sort}"
+        holds = ->(items, field) { items.select { |i| i.instance_variable_get(field) }.map(&:name).sort.join(",") }
+        includes = site.inclusions.values
+        cached = site.liquid_renderer.cache.keys.grep(/_includes/).map { |k| File.basename(k) }.sort.join(",")
+        puts "HELD output:#{holds.(site.pages, :@output)} content:#{holds.(site.pages, :@content)} " \\
+             "include:#{holds.(includes, :@content)} parsed:#{holds.(includes, :@template)} cached:#{cached}"
       end
       """;
+
+  private static final String LARGE = "x".repeat(20_000);
 
   @TempDir
   Path folder;
@@ -50,39 +53,56 @@ class JekyllPluginTest {
   @BeforeEach
   void site() throws IOException {
     source = folder.resolve("it's a site");
-    write("_includes/once.xhtml", "<p>once {{page.title}}</p>");
-    write("_includes/often.xhtml", "<p>often {{page.title}} \u00e9</p>");
+    write("_includes/once.xhtml", "<p>once {{page.title}}</p>" + LARGE);
+    write("_includes/twice.xhtml", "<p>twice {{page.title}} \u00e9</p>" + LARGE);
+    write("_includes/small.xhtml", "<p>small {{page.title}}</p>");
     write("_layouts/page.html", "<html>{{content}}</html>");
-    write("a.html", "---\ntitle: A\n---\n{% include once.xhtml %}{% include often.xhtml %}");
-    write("b.html", "---\ntitle: B\n---\n{% include often.xhtml %}");
-    write("c.md", "---\ntitle: C\nlayout: page\n---\n# {{page.title}}\n\n{% include often.xhtml %}");
-    write("z.html", "---\n---\n{% for p in site.pages %}{{p.name}}: {{p.content}}{% endfor %}");
+    write("a.html", "---\ntitle: A\n---\n{% include once.xhtml %}{% include twice.xhtml %}{% include small.xhtml %}");
+    write("b.html", "---\ntitle: B\n---\n{% include twice.xhtml %}");
+    write("c.md", "---\ntitle: C\nlayout: page\n---\n# {{page.title}}");
     write("plain.css", "p { color: red }");
   }
 
   @Test
   void theOutputIsTheSame() throws Exception {
+    // liquid's cycle tells its uses on a page apart by the parsed template
+    write("_includes/cycle.xhtml", "{% cycle include.a, include.b %} " + LARGE);
+    write("cycle.html", "---\n---\n{% for i in (1..4) %}{% include cycle.xhtml a='odd' b='even' %}{% endfor %}");
+    // jekyll leaves out the front matter of a page that's rendered already, because it has kept its template (folders come first)
+    write("relative.html", "---\n---\n{% include_relative d/page.html %}");
+    write("d/page.html", "---\ntitle: P\n---\npage");
+    write("z.html", "---\n---\n{% for p in site.pages %}{{p.name}}: {{p.content}}{% endfor %}");
     Map<String, String> expected = files(jekyll("without", PublisherGenerator.JEKYLL_CONFIG));
-    assertEquals(5, expected.size());
-    assertTrue(expected.get("z.html").contains("a.html: <p>once A</p><p>often A \u00e9</p>"));
+    assertEquals(8, expected.size());
+    assertTrue(expected.get("z.html").contains("a.html: <p>once A</p>"));
+    assertEquals("page", expected.get("relative.html"));
+    assertEquals("odd even odd even", expected.get("cycle.html").replace(LARGE, "").trim());
     assertEquals(expected, files(jekyll("with", withPlugin())));
   }
 
   @Test
-  void renderedPagesAndIncludesUsedOnceAreLetGo() throws Exception {
-    String all = "HELD pages=[\"a.html\", \"b.html\", \"c.md\", \"z.html\"] includes=[\"often.xhtml\", \"once.xhtml\"]";
-    assertTrue(report("without", PublisherGenerator.JEKYLL_CONFIG + "plugins: ['%1$s']\nwhitelist: ['%1$s']\n").startsWith(all));
-    assertEquals("HELD pages=[] includes=[\"often.xhtml\"] templates=[\"_includes/often.xhtml\", \"_layouts/page.html\"]",
+  void whatIsNotNeededAgainIsLetGo() throws Exception {
+    assertEquals("HELD output:a.html,b.html,c.md content:a.html,b.html,c.md "
+        + "include:once.xhtml,small.xhtml,twice.xhtml parsed:once.xhtml,small.xhtml,twice.xhtml cached:once.xhtml,small.xhtml,twice.xhtml",
+        report("without", PublisherGenerator.JEKYLL_CONFIG + "plugins: ['%1$s']\nwhitelist: ['%1$s']\n"));
+    // c.md has a layout, so its content is more than what was written
+    assertEquals("HELD output: content:c.md include:small.xhtml,twice.xhtml parsed:small.xhtml,twice.xhtml cached:small.xhtml,twice.xhtml",
         report("with", withPlugin().replace("']", "', '%1$s']")));
   }
 
   @Test
+  void aPageThatIsAskedForIsReadOnce() throws Exception {
+    write("z.html", "---\n---\n{% for p in site.pages %}{{p.name}}{% endfor %}");
+    assertTrue(report("with", withPlugin().replace("']", "', '%1$s']")).startsWith("HELD output: content:a.html,b.html,c.md "));
+  }
+
+  @Test
   void aFileFromTheLastBuildMakesWayForAFolder() throws Exception {
-    write("en/d.html", "---\ntitle: D\n---\n{% include often.xhtml %}");
+    write("en/d.html", "---\ntitle: D\n---\n{% include small.xhtml %}");
     Files.writeString(Files.createDirectories(folder.resolve("with")).resolve("en"), "from the last build");
     Map<String, String> res = files(jekyll("with", withPlugin()));
-    assertEquals("<p>often D \u00e9</p>", res.get("en/d.html"));
-    assertEquals("<p>once A</p><p>often A \u00e9</p>", res.get("a.html"));
+    assertEquals("<p>small D</p>", res.get("en/d.html"));
+    assertEquals("<p>twice B \u00e9</p>" + LARGE, res.get("b.html"));
   }
 
   /** in a folder whose name needs escaping in the configuration */

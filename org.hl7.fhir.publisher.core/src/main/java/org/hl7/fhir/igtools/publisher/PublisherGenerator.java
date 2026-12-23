@@ -4771,6 +4771,9 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     File plugin = ManagedFileAccess.createTempFile("jekyll-publisher-", ".rb");
     plugin.deleteOnExit();
     try (InputStream is = PublisherGenerator.class.getResourceAsStream(JEKYLL_PLUGIN)) {
+      if (is == null) {
+        throw new IOException("resource "+JEKYLL_PLUGIN+" not found");
+      }
       FileUtilities.streamToFile(is, plugin.getAbsolutePath());
     }
     return plugin;
