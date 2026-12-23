@@ -18,7 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** The plugin the publisher gives jekyll: jekyll holds on to less, and produces the same. Skipped where there's no jekyll */
+/** The plugin the publisher gives jekyll: jekyll holds on to less, and produces the same. Skipped where there's no jekyll that works like that (4.1 and later) */
 class JekyllPluginTest {
 
   /** says what jekyll still holds when all the pages are rendered */
@@ -35,23 +35,28 @@ class JekyllPluginTest {
   private static final String LARGE = "x".repeat(20_000);
 
   @TempDir
-  Path folder;
+  Path tempDir;
+  private Path folder;
   private Path source;
 
   @BeforeAll
   static void jekyllIsInstalled() throws Exception {
-    boolean installed;
-    try {
-      installed = !SystemUtils.IS_OS_WINDOWS && new ProcessBuilder("jekyll", "--version").redirectErrorStream(true)
-          .redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor() == 0;
-    } catch (IOException e) {
-      installed = false;
+    String version = "";
+    if (!SystemUtils.IS_OS_WINDOWS) {
+      try {
+        Process process = new ProcessBuilder("jekyll", "--version").redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        version = new String(process.getInputStream().readAllBytes()).trim();
+      } catch (IOException e) {
+        // not installed
+      }
     }
-    assumeTrue(installed, "jekyll isn't installed");
+    assumeTrue(version.startsWith("jekyll 4.") && !version.startsWith("jekyll 4.0."), "needs jekyll 4.1 or later: " + version);
   }
 
   @BeforeEach
   void site() throws IOException {
+    // in safe mode, jekyll finds no includes through a symlink, and on a mac the temp folder is one
+    folder = tempDir.toRealPath();
     source = folder.resolve("it's a site");
     write("_includes/once.xhtml", "<p>once {{page.title}}</p>" + LARGE);
     write("_includes/twice.xhtml", "<p>twice {{page.title}} \u00e9</p>" + LARGE);
@@ -85,7 +90,7 @@ class JekyllPluginTest {
     assertEquals("HELD output:a.html,b.html,c.md content:a.html,b.html,c.md "
         + "include:once.xhtml,small.xhtml,twice.xhtml parsed:once.xhtml,small.xhtml,twice.xhtml cached:once.xhtml,small.xhtml,twice.xhtml",
         report("without", PublisherGenerator.JEKYLL_CONFIG + "plugins: ['%1$s']\nwhitelist: ['%1$s']\n"));
-    // c.md has a layout, so its content is more than what was written
+    // c.md has a layout, so what was written is more than its content
     assertEquals("HELD output: content:c.md include:small.xhtml,twice.xhtml parsed:small.xhtml,twice.xhtml cached:small.xhtml,twice.xhtml",
         report("with", withPlugin().replace("']", "', '%1$s']")));
   }
