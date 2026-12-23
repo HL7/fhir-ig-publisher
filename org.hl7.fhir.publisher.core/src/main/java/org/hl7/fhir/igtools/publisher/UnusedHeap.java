@@ -11,7 +11,7 @@ import java.lang.management.ManagementFactory;
  * After a normal garbage collection the JVM can keep more than half of the heap free for itself.
  * <p>
  * While this is open, the JVM is asked to keep little of the heap free: the heap still grows if this process needs it.
- * That's only effective for the G1 collector, the default on all but the smallest machines. For the others it's
+ * That is meant for the G1 collector, the default on all but the smallest machines. With others it can be no more than
  * a normal garbage collection
  */
 public class UnusedHeap implements AutoCloseable {
