@@ -501,7 +501,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     for (RelatedIG ig : pf.relatedIGs) {
       ig.dump();
     }
-    System.gc();
+    UnusedHeap.release(); // Jekyll, which runs next, needs the memory more than this process does
     printMemUsage();
 
     fixSearchForm();
