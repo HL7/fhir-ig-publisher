@@ -44,7 +44,7 @@ public class UnusedHeap implements AutoCloseable {
     }
   }
 
-  /** collects the garbage, and if this machine is short of memory, gives back what that leaves unused */
+  /** collects the garbage, and if this machine is short of memory, gives back most of what that leaves unused */
   public static UnusedHeap releaseIfMemoryIsShort() {
     return release(isMemoryShort(machineMemory(), Runtime.getRuntime().maxMemory()));
   }
@@ -59,8 +59,8 @@ public class UnusedHeap implements AutoCloseable {
     return machineMemory / ROOMY_MACHINE < maxHeap;
   }
 
-  /** in a container, that's the memory the container can have */
-  private static long machineMemory() {
+  /** in a container with its own memory limit, that's the limit */
+  static long machineMemory() {
     try {
       return ManagementFactory.getPlatformMXBean(OperatingSystemMXBean.class).getTotalMemorySize();
     } catch (Exception | LinkageError e) {
