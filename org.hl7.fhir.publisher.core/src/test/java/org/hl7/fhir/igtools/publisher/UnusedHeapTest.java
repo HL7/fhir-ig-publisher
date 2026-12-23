@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class UnusedHeapTest {
@@ -25,7 +26,7 @@ class UnusedHeapTest {
     long before = Runtime.getRuntime().totalMemory();
     data.clear();
 
-    try (UnusedHeap unused = UnusedHeap.release()) {
+    try (UnusedHeap unused = UnusedHeap.release(true)) {
       Runtime runtime = Runtime.getRuntime();
       long used = runtime.totalMemory() - runtime.freeMemory();
       long total = runtime.totalMemory();
@@ -40,11 +41,29 @@ class UnusedHeapTest {
     String min = jvm.getVMOption("MinHeapFreeRatio").getValue();
     String max = jvm.getVMOption("MaxHeapFreeRatio").getValue();
 
-    try (UnusedHeap unused = UnusedHeap.release()) {
+    try (UnusedHeap unused = UnusedHeap.release(true)) {
       assertEquals("10", jvm.getVMOption("MaxHeapFreeRatio").getValue());
     }
 
     assertEquals(min, jvm.getVMOption("MinHeapFreeRatio").getValue());
     assertEquals(max, jvm.getVMOption("MaxHeapFreeRatio").getValue());
+  }
+
+  @Test
+  void theHeapIsLeftAloneOnAMachineWithEnoughMemory() {
+    HotSpotDiagnosticMXBean jvm = ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class);
+    String max = jvm.getVMOption("MaxHeapFreeRatio").getValue();
+
+    try (UnusedHeap unused = UnusedHeap.release(false)) {
+      assertEquals(max, jvm.getVMOption("MaxHeapFreeRatio").getValue());
+    }
+  }
+
+  @Test
+  void memoryIsShortWhenTheHeapCanTakeMoreThanAThirdOfIt() {
+    long gb = 1024L * MB;
+    assertTrue(UnusedHeap.isMemoryShort(16 * gb, 8 * gb));
+    assertFalse(UnusedHeap.isMemoryShort(64 * gb, 8 * gb));
+    assertFalse(UnusedHeap.isMemoryShort(24 * gb, 8 * gb));
   }
 }

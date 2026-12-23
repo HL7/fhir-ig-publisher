@@ -502,7 +502,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       ig.dump();
     }
     boolean toolRan;
-    try (UnusedHeap unused = UnusedHeap.release()) { // Jekyll needs the memory more than this process does
+    try (UnusedHeap unused = UnusedHeap.releaseIfMemoryIsShort()) { // Jekyll needs it more than this process does
       printMemUsage();
 
       fixSearchForm();

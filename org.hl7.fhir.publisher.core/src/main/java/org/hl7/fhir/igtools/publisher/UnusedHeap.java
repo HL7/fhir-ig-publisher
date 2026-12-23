@@ -1,6 +1,7 @@
 package org.hl7.fhir.igtools.publisher;
 
 import com.sun.management.HotSpotDiagnosticMXBean;
+import com.sun.management.OperatingSystemMXBean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -20,12 +21,16 @@ public class UnusedHeap implements AutoCloseable {
   private static final String MIN_FREE = "MinHeapFreeRatio";
   private static final String MAX_FREE = "MaxHeapFreeRatio";
   private static final int KEEP_FREE_PERCENT = 10;
+  private static final int ROOMY_MACHINE = 3; // times the largest heap: what's left for Jekyll is twice that heap
 
   private HotSpotDiagnosticMXBean jvm;
   private int minFree;
   private int maxFree;
 
-  private UnusedHeap() {
+  private UnusedHeap(boolean keepLittleFree) {
+    if (!keepLittleFree) {
+      return;
+    }
     try {
       HotSpotDiagnosticMXBean bean = ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class);
       minFree = Integer.parseInt(bean.getVMOption(MIN_FREE).getValue());
@@ -39,11 +44,29 @@ public class UnusedHeap implements AutoCloseable {
     }
   }
 
-  /** collects the garbage, and gives back what that leaves unused */
-  public static UnusedHeap release() {
-    UnusedHeap res = new UnusedHeap();
+  /** collects the garbage, and if this machine is short of memory, gives back what that leaves unused */
+  public static UnusedHeap releaseIfMemoryIsShort() {
+    return release(isMemoryShort(machineMemory(), Runtime.getRuntime().maxMemory()));
+  }
+
+  static UnusedHeap release(boolean memoryIsShort) {
+    UnusedHeap res = new UnusedHeap(memoryIsShort);
     System.gc();
     return res;
+  }
+
+  static boolean isMemoryShort(long machineMemory, long maxHeap) {
+    return machineMemory / ROOMY_MACHINE < maxHeap;
+  }
+
+  /** in a container, that's the memory the container can have */
+  private static long machineMemory() {
+    try {
+      return ManagementFactory.getPlatformMXBean(OperatingSystemMXBean.class).getTotalMemorySize();
+    } catch (Exception | LinkageError e) {
+      log.debug("Can't find out how much memory this machine has", e);
+      return Long.MAX_VALUE;
+    }
   }
 
   /** the JVM goes back to its own settings */
