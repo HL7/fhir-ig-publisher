@@ -497,8 +497,10 @@ public class HTMLInspector {
         // on the ci-build (and for publication) the browser enforces the script rules too: every page starts with the
         // content security policy, which the template puts there (site.data.fhir.csp)
         if (activeContentStops() && x.getElement("html") != null && !PageScriptPolicy.hasPolicyFirst(x)) {
-          addScriptMessage(messages, s, null, null, "The page doesn't start with the content security policy: the template must put "
-            + "<meta http-equiv=\"Content-Security-Policy\" content=\"{{site.data.fhir.csp}}\"/> first in <head> (see AUTHOR-RULES.md), and a page the IG provides as it is must have "+PageScriptPolicy.CSP_META+" there");
+          addScriptMessage(messages, s, null, null, "The page doesn't start with the content security policy. If the page comes from the template, the template is out of date, or it isn't one that "
+            + "can be used here: use the latest release of a trusted template (the template in ig.ini; the start of the build log says which templates were used, and "
+            + "whether they are trusted). If the IG provides the page as it is, it must have "+PageScriptPolicy.CSP_META+" first in <head>. "
+            + "(For template authors: the template must put <meta http-equiv=\"Content-Security-Policy\" content=\"{{site.data.fhir.csp}}\"/> there, see AUTHOR-RULES.md)");
         }
         // before checkLinks, which changes the tree as it walks
         for (PageScriptPolicy.Violation v : scriptPolicy.check(s, x)) {
