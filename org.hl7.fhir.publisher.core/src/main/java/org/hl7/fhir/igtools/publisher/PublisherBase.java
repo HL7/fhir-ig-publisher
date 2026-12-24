@@ -26,6 +26,7 @@ import org.hl7.fhir.utilities.UserDataNames;
 import org.hl7.fhir.utilities.*;
 import org.hl7.fhir.utilities.filesystem.CSFile;
 import org.hl7.fhir.utilities.i18n.RegionToLocaleMapper;
+import org.hl7.fhir.utilities.i18n.RenderingI18nContext;
 import org.hl7.fhir.utilities.json.model.JsonArray;
 import org.hl7.fhir.utilities.json.model.JsonObject;
 import org.hl7.fhir.utilities.json.model.JsonPrimitive;
@@ -77,6 +78,38 @@ public class PublisherBase implements ILoggingService {
   protected static String nowAsDate(Calendar cal) {
     DateFormat df = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", new Locale("en", "US"));
     return df.format(cal.getTime());
+  }
+
+  /**
+   * While one of the IG's own resources is being rendered, problems the renderers find in the content go in the QA
+   * for that resource. Contexts copied from these ones report to the same place. Anything that makes its own rendering
+   * context (e.g. the comparison with previous versions) doesn't report them.
+   *
+   * Always followed by stopReportingRenderingProblems() in a finally
+   */
+  protected void reportRenderingProblems(FetchedFile f, FetchedResource r) {
+    setRenderingProblemListener(link -> reportUnresolvedLink(f, r.fhirType()+"/"+r.getId(), link));
+  }
+
+  /** a [[[link]]] in a resource or a page that couldn't be resolved */
+  protected void reportUnresolvedLink(FetchedFile f, String path, String link) {
+    ValidationMessage vm = new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.NOTFOUND, path,
+      pf.rc.formatPhrase(RenderingI18nContext.DATA_REND_MKDWN_LNK, link), ValidationMessage.IssueSeverity.WARNING);
+    // the same content is processed several times (narrative, fragments, languages)
+    if (!f.getErrors().contains(vm)) {
+      f.getErrors().add(vm);
+    }
+  }
+
+  protected void stopReportingRenderingProblems() {
+    setRenderingProblemListener(null);
+  }
+
+  private void setRenderingProblemListener(RenderingContext.IRenderingProblemListener listener) {
+    pf.rc.setProblemListener(listener);
+    for (RenderingContext lrc : pf.rcLangs.langValues()) {
+      lrc.setProblemListener(listener);
+    }
   }
 
   protected boolean isAdditionalResource(FetchedResource r) {

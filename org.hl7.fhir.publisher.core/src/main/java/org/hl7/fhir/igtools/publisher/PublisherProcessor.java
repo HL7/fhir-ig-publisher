@@ -1326,6 +1326,7 @@ public class PublisherProcessor extends PublisherBase  {
       f.start("generateNarratives");
       try {
         for (FetchedResource r : f.getResources()) {
+          reportRenderingProblems(f, r);
           if (!isRegen || r.isRegenAfterValidation()) {
             if (r.getExampleUri()==null || this.pf.genExampleNarratives) {
               if (!passesNarrativeFilter(r)) {
@@ -1428,6 +1429,7 @@ public class PublisherProcessor extends PublisherBase  {
           }
         }
       } finally {
+        stopReportingRenderingProblems();
         f.finish("generateNarratives");
       }
     }
