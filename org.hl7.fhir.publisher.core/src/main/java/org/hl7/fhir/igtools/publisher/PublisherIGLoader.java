@@ -971,6 +971,10 @@ public class PublisherIGLoader extends PublisherBase {
         case "no-xig-link":
           pf.noXigLink = "true".equals(p.getValue());
           break;
+        case "suppress-draft-warnings-for-package":
+          // draft resources from this package aren't reported as draft: there's nothing an editor can do about them
+          pf.suppressedDraftPackages.add(p.getValue());
+          break;
         case "suppress-mappings":
           if ("*".equals(p.getValue())) {
             pf.suppressedMappings.addAll(Utilities.strings("http://hl7.org/fhir/fivews", "http://hl7.org/fhir/workflow", "http://hl7.org/fhir/interface", "http://hl7.org/v2",
@@ -1430,6 +1434,7 @@ public class PublisherIGLoader extends PublisherBase {
     pf.validatorSettings.setShowMessagesFromReferences(pf.showReferenceMessages);
     pf.validatorSettings.getExtensionDomains().addAll(extensionDomains);
     pf.validatorSettings.setNoExperimentalContent(pf.noExperimentalContent);
+    pf.validatorSettings.getSuppressedDraftPackages().addAll(pf.suppressedDraftPackages);
     pf.validatorSettings.setFhirPathTypesCaseInsensitive(pf.fhirPathTypesCaseInsensitive);
     pf.validatorSettings.getExtensionDomains().add(ExtensionDefinitions.EXT_PRIVATE_BASE);
     pf.validationFetcher = new ValidationServices(pf.context, pf.igpkp, pf.sourceIg, pf.fileList, pf.npmList, pf.bundleReferencesResolve, pf.specMaps, pf.linkSpecMaps, pf.module, allLangs());
@@ -5375,9 +5380,6 @@ public class PublisherIGLoader extends PublisherBase {
         if (replaceLiquidTags(bc)) {
           altered = true;
         }
-        if (bc.fhirType().equals("CodeSystem")) {
-          this.pf.context.clearTSCache(bc.getUrl());
-        }
         CommaSeparatedStringBuilder b = new CommaSeparatedStringBuilder();
         if (this.pf.businessVersion != null) {
           altered = true;
@@ -5431,7 +5433,7 @@ public class PublisherIGLoader extends PublisherBase {
           altered = true;
           b.append("copyright="+ this.pf.copyright);
           bc.setCopyrightElement(this.pf.copyright);
-        } else if (!bc.hasCopyright() && this.pf.defaultCopyright != null) {
+        } else if (!bc.hasCopyright() && this.pf.defaultCopyright != null && bc.supportsCopyright()) {
           altered = true;
           b.append("copyright="+ this.pf.defaultCopyright);
           bc.setCopyrightElement(this.pf.defaultCopyright);
@@ -5441,12 +5443,13 @@ public class PublisherIGLoader extends PublisherBase {
           altered = true;
           b.append("copyright="+bc.getCopyright());
         }
-        if (this.pf.jurisdictions != null && !this.pf.jurisdictions.isEmpty()) {
+        // some canonical resources (e.g. Group, CompartmentDefinition) have no jurisdiction or identifier: Max is 0 for those, and adding one throws
+        if (bc.getJurisdictionMax() != 0 && this.pf.jurisdictions != null && !this.pf.jurisdictions.isEmpty()) {
           altered = true;
           b.append("jurisdiction");
           bc.getJurisdictionList().clear();
           bc.getJurisdictionList().addAll(this.pf.jurisdictions);
-        } else if (!bc.hasJurisdiction() && this.pf.defaultJurisdictions != null && !this.pf.defaultJurisdictions.isEmpty()) {
+        } else if (bc.getJurisdictionMax() != 0 && !bc.hasJurisdiction() && this.pf.defaultJurisdictions != null && !this.pf.defaultJurisdictions.isEmpty()) {
           altered = true;
           b.append("jurisdiction");
           bc.getJurisdictionList().addAll(this.pf.defaultJurisdictions);
@@ -5484,7 +5487,7 @@ public class PublisherIGLoader extends PublisherBase {
         if (new AdjunctFileLoader(this.pf.binaryPaths, this.pf.cql, isDebugLogging()).replaceAttachments2(f, r)) {
           altered = true;
         }
-        if (this.pf.oidRoot != null && !hasOid(bc.getIdentifierList())) {
+        if (this.pf.oidRoot != null && bc.getIdentifierMax() != 0 && !hasOid(bc.getIdentifierList())) {
           String oid = getOid(r.fhirType(), bc.getIdBase());
           bc.getIdentifierList().add(new Identifier().setSystem("urn:ietf:rfc:3986").setValue("urn:oid:"+oid));
           altered = true;
