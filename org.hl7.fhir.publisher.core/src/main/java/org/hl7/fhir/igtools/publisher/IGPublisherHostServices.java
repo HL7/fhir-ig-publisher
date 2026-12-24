@@ -1,5 +1,9 @@
 package org.hl7.fhir.igtools.publisher;
 
+import org.hl7.fhir.services.validation.ValidatorSession;
+import org.hl7.fhir.validation.ValidatorSettings;
+import org.hl7.fhir.validation.instance.InstanceValidator;
+import org.hl7.fhir.validation.ValidationFrame;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -15,7 +19,6 @@ import org.hl7.fhir.services.fhirpath.TypeDetails;
 import org.hl7.fhir.services.liquid.GlobalObject;
 import org.hl7.fhir.services.fhirpath.ExpressionNode.CollectionStatus;
 import org.hl7.fhir.model.core.*;
-import org.hl7.fhir.services.validation.IResourceValidator;
 import org.hl7.fhir.utilities.Utilities;
 import org.hl7.fhir.utilities.fhirpath.FHIRPathConstantEvaluationMode;
 import org.hl7.fhir.utilities.validation.ValidationMessage;
@@ -93,13 +96,13 @@ public class IGPublisherHostServices extends BaseHostServices {
 
   @Override
   public boolean conformsToProfile(FHIRPathEngine engine, Object appContext, Base item, String url) throws FHIRException {
-    IResourceValidator val = context.newValidator();
+    InstanceValidator val = new InstanceValidator(context, null, null);
     List<ValidationMessage> valerrors = new ArrayList<ValidationMessage>();
     if (item instanceof Resource) {
-      val.validate(appContext, valerrors, (Resource) item, url);
+      val.validate(new ValidationFrame(new ValidatorSettings(), new ValidatorSession(), appContext, valerrors), (Resource) item, url);
       boolean ok = true;
       for (ValidationMessage v : valerrors) {
-        ok = ok && v.getLevel().isError();
+        ok = ok && !v.getLevel().isError();
       }
       return ok;
     }

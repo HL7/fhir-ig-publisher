@@ -101,6 +101,7 @@ jobs:
       matrix:
         ref: ["${{ inputs.actual-ref }}", "${{ needs.find-latest-release-ref.outputs.ref }}" ]
         repo: ${{ fromJson(needs.load-ig-list.outputs.igs) }}
+      fail-fast: false
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@ec9f2d5744a09debf3a187a3f4f675c53b671911 # v2.13.0
@@ -121,6 +122,9 @@ jobs:
   diff-cached-qa:
     name: Verify QA is the same
     needs: [ find-latest-release-ref, load-ig-list, generate-and-cache-qa]
+    # a QA job that fails outright (an IG build that fails still gives a QA file) shouldn't stop the other IGs being
+    # compared: only that IG's diff fails
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     continue-on-error: true
     strategy:
@@ -149,6 +153,7 @@ jobs:
   upload-all-igs-artifact:
     name: Upload all QA artifacts as a single all-IGs artifact
     needs: [ find-latest-release-ref, diff-cached-qa ]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - name: Harden the runner (Audit all outbound calls)

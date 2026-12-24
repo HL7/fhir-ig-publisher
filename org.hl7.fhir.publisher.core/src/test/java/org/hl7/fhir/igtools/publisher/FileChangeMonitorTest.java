@@ -157,7 +157,6 @@ class FileChangeMonitorTest {
   }
 
   @Test
-  @DisabledOnOs(OS.WINDOWS)
   void aFolderMadeWhileMonitoringIsWatched() throws Exception {
     monitor.startMonitoring();
     Path images = dir.resolve("input/images/new");
@@ -201,11 +200,14 @@ class FileChangeMonitorTest {
     makeAgain(sd.getParent());
     Files.writeString(sd, "{}");
 
-    assertTrue(reportedPaths(sd).contains(sd.toAbsolutePath()), "fsh-generated isn't watched once it's made");
+    List<Path> made = reportedPaths(sd);
+    assertTrue(made.contains(sd.toAbsolutePath()), () -> "the file in fsh-generated when it's made isn't reported: reported " + made + "; " + monitor.describeWatches());
     Thread.sleep(200);
     monitor.clearChanges();
     Files.writeString(sd, "{ }");
-    assertTrue(reportedPaths(sd).contains(sd.toAbsolutePath()), "fsh-generated isn't watched once it's made");
+    // on Windows, the edit can be reported by the file's short name (STRUCT~1.JSO)
+    List<Path> edited = reportedPaths(sd);
+    assertTrue(edited.contains(sd.toAbsolutePath()), () -> "an edit in fsh-generated after it's made isn't reported: reported " + edited + "; " + monitor.describeWatches());
   }
 
   @Test
@@ -331,8 +333,6 @@ class FileChangeMonitorTest {
   }
 
   @Test
-  // fails intermittently on the Windows pipeline: the folder made again isn't watched - not yet understood
-  @DisabledOnOs(OS.WINDOWS)
   void aWatchedFolderThatIsDeletedAndMadeAgainStraightAwayIsWatched() throws Exception {
     monitor.startMonitoring();
     // e.g. SUSHI clearing its output

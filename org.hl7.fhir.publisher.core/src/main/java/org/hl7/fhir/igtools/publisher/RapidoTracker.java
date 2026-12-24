@@ -1573,26 +1573,13 @@ public class RapidoTracker {
 
   /**
    * The validator's record of the deprecated, withdrawn, retired and experimental definitions it has already
-   * mentioned in this build (BaseValidator.statusWarnings). null if it can't be read
+   * mentioned in this build (ValidatorSession.getStatusWarnings()). null if there is no validator session
    */
-  @SuppressWarnings("unchecked")
   private Set<String> statusWarnings() {
-    if (pf.validator == null) {
+    if (pf.validator == null || pf.validatorSession == null) {
       return null;
     }
-    for (Class<?> c = pf.validator.getClass(); c != null; c = c.getSuperclass()) {
-      try {
-        Field fld = c.getDeclaredField("statusWarnings");
-        fld.setAccessible(true);
-        Object v = fld.get(pf.validator);
-        return v instanceof Set ? (Set<String>) v : null;
-      } catch (NoSuchFieldException e) {
-        // look in the superclass
-      } catch (Exception e) {
-        return null;
-      }
-    }
-    return null;
+    return pf.validatorSession.getStatusWarnings();
   }
 
   private static String statusHash(Set<String> statusWarnings) {

@@ -14,6 +14,7 @@ import java.util.Set;
 import org.hl7.fhir.exceptions.FHIRFormatError;
 import org.hl7.fhir.r4.model.CanonicalType;
 import org.hl7.fhir.r4.model.ValueSet;
+import org.hl7.fhir.utilities.CommaSeparatedStringBuilder;
 import org.hl7.fhir.utilities.FileUtilities;
 import org.hl7.fhir.utilities.Utilities;
 import org.hl7.fhir.utilities.VersionUtilities;
@@ -140,7 +141,11 @@ public class DependentIGFinder {
     try {
       Set<String> plist = getDependentPackages();
       if (plist.isEmpty()) {
-        errors.add("No packages that depend on "+id+" were found on the package servers ("+PackageServer.primaryServer().getUrl()+", "+PackageServer.secondaryServer().getUrl()+")");
+        CommaSeparatedStringBuilder servers = new CommaSeparatedStringBuilder();
+        for (PackageServer server : pcm.getPackageServers()) {
+          servers.append(server.getUrl());
+        }
+        errors.add("No packages that depend on "+id+" were found on the package servers ("+servers+")");
       }
       JsonObject json = JsonParser.parseObjectFromUrl("https://fhir.github.io/ig-registry/fhir-ig-list.json");
       
@@ -161,13 +166,15 @@ public class DependentIGFinder {
   }
 
   /**
-   * Ask both package servers, and use what either knows: not all of them answer the dependency query
-   * (packages.fhir.org returns an empty list), and which one is primary has changed before
+   * Ask all the package servers (the ones configured in fhir-settings.json, then the defaults unless they're
+   * ignored), and use what any of them knows: not all of them answer the dependency query (packages.fhir.org
+   * returns an empty list)
    */
   private Set<String> getDependentPackages() {
     Set<String> list = new HashSet<>();
-    getDependentPackages(list, PackageServer.primaryServer());
-    getDependentPackages(list, PackageServer.secondaryServer());
+    for (PackageServer server : pcm.getPackageServers()) {
+      getDependentPackages(list, server);
+    }
     return list;
   }
 

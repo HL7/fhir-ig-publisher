@@ -41,7 +41,7 @@ public class TrustedTemplates {
     TEMPLATES.put("who.fhir.template", "WorldHealthOrganization/smart-ig-template-who"); // Carl
     TEMPLATES.put("who.template.root", "WorldHealthOrganization/smart-ig-template-who"); // Carl
     TEMPLATES.put("hl7.extensions.template", "HL7/ig-template-extensions"); // Lloyd
-// no claimants       TEMPLATES.put("ihe.fhir.template", "IHE/ihe-ig-template");
+    TEMPLATES.put("ihe.fhir.template", "IHE/ihe-ig-template"); // Oliver
     TEMPLATES.put("cqf.fhir.template", "cqframework/cqf-ig-template"); // Bryn Rhodes
 // no claimants       TEMPLATES.put("ans.fr.template", "ansforge/IG-template");
 // no claimants       TEMPLATES.put("ans.cda.fr.template", null);

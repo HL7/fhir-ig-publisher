@@ -31,6 +31,8 @@ package org.hl7.fhir.igtools.publisher;
 
 
 
+import org.hl7.fhir.utilities.validation.ValidationMessage.Source;
+import org.hl7.fhir.validation.ValidationFrame;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -56,31 +58,36 @@ import org.hl7.fhir.validation.ValidatorSettings;
  */
 public class CodeSystemValidator extends BaseValidator {
 
-  public CodeSystemValidator(IWorkerContext context, @Nonnull ValidatorSettings settings, XVerExtensionManager xverManager, ValidatorSession session) {
-    super(context, settings, xverManager, session);
+  @Override
+  protected Source messageSource() {
+    return Source.Publisher; // IG publisher logic
   }
 
-  public List<ValidationMessage> validate(CodeSystem cs, boolean forBuild) {
+  public CodeSystemValidator(IWorkerContext context, XVerExtensionManager xverManager) {
+    super(context, xverManager);
+  }
+
+  public List<ValidationMessage> validate(ValidatorSettings settings, ValidatorSession session, CodeSystem cs, boolean forBuild) {
     List<ValidationMessage> errors = new ArrayList<ValidationMessage>();
 
     // this is an invariant on CodeSystem, but the invariant is wrong in R3, and doesn't work 
-    checkCodesUnique(cs, errors);
+    checkCodesUnique(new ValidationFrame(settings, session, errors), cs, errors);
     return errors;
   }
 
-  private void checkCodesUnique(CodeSystem cs, List<ValidationMessage> errors) {
+  private void checkCodesUnique(ValidationFrame frame, CodeSystem cs, List<ValidationMessage> errors) {
     Set<String> codes = new HashSet<String>();
-    checkCodes(codes, cs.getConceptList(), "CodeSystem.where(id = '"+cs.getId()+"')", errors);
+    checkCodes(frame, codes, cs.getConceptList(), "CodeSystem.where(id = '"+cs.getId()+"')", errors);
   }
 
-  private void checkCodes(Set<String> codes, List<ConceptDefinitionComponent> list, String path, List<ValidationMessage> errors) {
+  private void checkCodes(ValidationFrame frame, Set<String> codes, List<ConceptDefinitionComponent> list, String path, List<ValidationMessage> errors) {
     for (ConceptDefinitionComponent cc : list) {
       String npath = path+".concept.where(code = '"+cc.getCode()+"')";
       if (codes.contains(cc.getCode())) {
-        rule(errors, NO_RULE_DATE, IssueType.BUSINESSRULE, npath, false, "Duplicate Code "+cc.getCode());
+        rule(frame, errors, NO_RULE_DATE, IssueType.BUSINESSRULE, npath, false, "Duplicate Code "+cc.getCode());
       }
       codes.add(cc.getCode());
-      checkCodes(codes, cc.getConceptList(), npath, errors);
+      checkCodes(frame, codes, cc.getConceptList(), npath, errors);
     }
   }
 }
