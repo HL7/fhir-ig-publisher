@@ -88,10 +88,12 @@ runs:
       id: run-publisher
       # a local build, not the ci-build (-auto-ig-build): the ci-build stops at checks most IGs don't pass yet, and then
       # there's no QA to compare. -trust-template all: the IGs run with whatever template they name, trusted or not, so
-      # that the QA shows what changed rather than stopping at the template check. Older publishers ignore the parameter
+      # that the QA shows what changed rather than stopping at the template check. Older publishers ignore the parameter.
+      # -force-language en: the messages are in English whatever the IG's language, so the differences can be read (this
+      # also makes the narrative English, the same way for both publishers)
       run: |
         set -o pipefail
-        java -Xmx${{ inputs.memory }} -jar ig-publisher.jar -ig ${{ env.TARGET_DIRECTORY }} -trust-template all 2>&1 | tee ${{ github.workspace }}/publisher.log
+        java -Xmx${{ inputs.memory }} -jar ig-publisher.jar -ig ${{ env.TARGET_DIRECTORY }} -trust-template all -force-language en 2>&1 | tee ${{ github.workspace }}/publisher.log
       shell: bash
       continue-on-error: true
     - name: Generate QA from the failure

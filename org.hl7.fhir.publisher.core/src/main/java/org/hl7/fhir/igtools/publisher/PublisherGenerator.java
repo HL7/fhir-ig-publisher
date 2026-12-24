@@ -1027,9 +1027,20 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
   private void generateHtmlOutputsInner(FetchedFile f, boolean regen, DBBuilder db, String lang, RenderingContext lrc)
           throws IOException, FileNotFoundException, Exception, Error {
+    try {
+      generateHtmlOutputsForResources(f, regen, db, lang, lrc);
+    } finally {
+      stopReportingRenderingProblems();
+    }
+  }
+
+  private void generateHtmlOutputsForResources(FetchedFile f, boolean regen, DBBuilder db, String lang, RenderingContext lrc)
+          throws IOException, FileNotFoundException, Exception, Error {
     lrc = lrc.copy(true); // whatever happens in here shouldn't alter the settings on the base RenderingContext
     saveFileOutputs(f, lang);
     for (FetchedResource r : f.getResources()) {
+      reportRenderingProblems(f, r);
+      lrc.setProblemListener(this.pf.rc.getProblemListener()); // it's a copy made before the listener was set
 
       logDebugMessage(LogCategory.PROGRESS, "Produce outputs for "+r.fhirType()+"/"+r.getId());
       Map<String, String> vars = makeVars(r);
@@ -7168,6 +7179,9 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
   private String processRefTag(DBBuilder db, String src, FetchedFile f) throws IOException {
     StringPair ref = processReferenceTag(src);
     if (ref == null) {
+      if (!f.getStatedPath().contains(File.separator+"template"+File.separator)) { // the IG's author can't fix the template's files
+        reportUnresolvedLink(f, f.getName(), src);
+      }
       // use [[~[ so we don't get stuck in a loop
       return "[[~["+src+"]]]";
     } else if (ref.getValue() == null) {
@@ -8139,7 +8153,14 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
             case "Kosovo":
               pf.countryCodeFor2Letter.put(c.getCode(), "XKX");
               pf.shortCountryCode.put("XKX", c.getCode());
+              pf.countryNameForCode.put("XKX", c.getDisplay());
               code = null;
+              break;
+            case "European Union":
+              // a reserved code that has no 3-character code, so it stands for itself
+              code = c.getCode();
+              pf.countryNameForCode.put(code, c.getDisplay());
+              break;
             case "Korea, Democratic People''s Republic of":
               code = "Korea, Democratic People's Republic of";
               break;
@@ -8165,7 +8186,9 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
               code = null; // There won't be mappings for these
               break;
             default:
-              log("Unable to find 3-character code having same country code as ISO 2-char code " + c.getCode() + " - " + c.getDisplay());
+              // withdrawn countries (Burma, USSR...) are inactive, and only have a 2-character code
+              if (!c.getInactive())
+                log("Unable to find 3-character code having same country code as ISO 2-char code " + c.getCode() + " - " + c.getDisplay());
           }
         }
         if (code != null) {

@@ -367,6 +367,8 @@ public class PublisherFields {
     PublisherUtils.UMLGenerationMode generateUml = PublisherUtils.UMLGenerationMode.NONE;
 
     List<String> suppressedMappings = new ArrayList<>();
+    /** suppress-draft-warnings-for-package: packages (id, optionally #version) whose draft resources aren't reported as draft */
+    List<String> suppressedDraftPackages = new ArrayList<>();
 
     PublisherSigner signer;
     RendererFactory rendererFactory = makeRendererFactory();

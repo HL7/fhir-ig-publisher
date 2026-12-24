@@ -156,6 +156,9 @@ public class BaseRenderer implements IMarkdownProcessor {
           if (pair != null) {
             text = left+"["+pair.getName()+"]("+pair.getValue()+")"+right;
           } else {
+            if (gen.getProblemListener() != null) {
+              gen.getProblemListener().unresolvedMarkdownLink(linkText);
+            }
             text = left + "`" + display + "`" + right;
           }
         }
