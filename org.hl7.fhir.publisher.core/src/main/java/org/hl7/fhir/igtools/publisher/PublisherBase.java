@@ -52,7 +52,7 @@ public class PublisherBase implements ILoggingService {
 
   @Getter @Setter public PublisherFields pf;
   @Getter final public PublisherSettings settings;
-  
+
   public PublisherBase() {
     settings = new PublisherSettings();
   }
