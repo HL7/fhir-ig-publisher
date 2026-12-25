@@ -30,6 +30,11 @@ import java.util.*;
  * I already processed all the already published IGs like thisGrahame Grieve: so see, say, http://hl7.org/fhir/us/core/llms.txt
  */
 public class AIProcessor {
+  /**
+   * Starts every markdown file this makes: they sit next to the pages in the published IG, where people come across them
+   */
+  private static final String MD_PREFIX = "This markdown file is for AI - see llms.txt\r\n\r\n";
+
   private final String rootDir;
 
   public AIProcessor(String rootDir) {
@@ -46,14 +51,14 @@ public class AIProcessor {
     // processing new templates is different to old template because of the layout with regard to
     // languages, and because there's a specific .ai file
     NpmPackage npm;
-    try (FileInputStream in = new FileInputStream(Utilities.path(rootDir, "package.tgz"))) {
+    try (FileInputStream in = ManagedFileAccess.inStream(Utilities.path(rootDir, "package.tgz"))) {
       npm = NpmPackage.fromPackage(in);
     }
 
     for (String lang : langs) {
-      processFolderNew(new File(Utilities.path(rootDir, lang)), npm, lang);
+      processFolderNew(ManagedFileAccess.file(Utilities.path(rootDir, lang)), npm, lang);
     }
-    for (File f : new File(rootDir).listFiles()) {
+    for (File f : ManagedFileAccess.file(rootDir).listFiles()) {
       if (f.getName().endsWith(".ai.html")) {
         f.delete();
       }
@@ -72,10 +77,10 @@ public class AIProcessor {
    */
   public void processOldTemplates() throws IOException {
     NpmPackage npm;
-    try (FileInputStream in = new FileInputStream(Utilities.path(rootDir, "package.tgz"))) {
+    try (FileInputStream in = ManagedFileAccess.inStream(Utilities.path(rootDir, "package.tgz"))) {
       npm = NpmPackage.fromPackage(in);
     }
-    processFolderOld(new File(rootDir), npm);
+    processFolderOld(ManagedFileAccess.file(rootDir), npm);
   }
 
   public void processFolderNew(File dir, NpmPackage npm, String lang) throws IOException {
@@ -173,7 +178,7 @@ public class AIProcessor {
     zip.addFileSource("llms.txt", llms.toString(), false);
     zip.addFileSource("llms.md", llms.toString(), false);
     zip.close();
-    new File(Utilities.path(dir, "ai-prep.zip")).renameTo(new File(Utilities.path(dir, "ai.zip")));
+    ManagedFileAccess.file(Utilities.path(dir, "ai-prep.zip")).renameTo(ManagedFileAccess.file(Utilities.path(dir, "ai.zip")));
     FileUtilities.stringToFile(llms.toString(), Utilities.path(dir, "llms.txt"));
     newSize += llms.toString().length();
     String pct = oldSize == 0 ? "n/a" : "" + (100 - ((newSize * 100) / oldSize));
@@ -200,6 +205,13 @@ public class AIProcessor {
         rt = "Binary-"+tail(rt);
       }
       String id = res.asString("id");
+      if (newML && "Basic".equals(rt) && id != null) {
+        // a resource from a later FHIR version is packaged as Basic, but its pages are named for its real type
+        String ot = crossVersionType(res);
+        if (ot != null && ManagedFileAccess.file(Utilities.path(dir.getAbsolutePath(), ot + "-" + id + ".html")).exists()) {
+          rt = ot;
+        }
+      }
       if (id != null && !ids.contains(rt + "/" + id)) {
         LoadedResource lr = new LoadedResource();
         resources.add(lr);
@@ -257,6 +269,21 @@ public class AIProcessor {
     return npm;
   }
 
+  /**
+   * The version convertors record the original type of a resource carried as Basic in Basic.code
+   */
+  private String crossVersionType(JsonObject res) {
+    JsonObject code = res.getJsonObject("code");
+    if (code != null) {
+      for (JsonObject c : code.getJsonObjects("coding")) {
+        if ("http://hl7.org/fhir/fhir-types".equals(c.asString("system")) && c.has("code")) {
+          return c.asString("code");
+        }
+      }
+    }
+    return null;
+  }
+
   private String tail(String rt) {
     return rt.contains("/") ? rt.substring(rt.lastIndexOf('/') + 1) : rt;
   }
@@ -270,7 +297,7 @@ public class AIProcessor {
       String title = x == null ? "Untitled" : x.allText();
       XhtmlToMarkdownConverter conv = new XhtmlToMarkdownConverter(false);
       conv.configureForIGs(true);
-      String md = conv.convert(xhtml);
+      String md = MD_PREFIX + conv.convert(xhtml);
       String dest = FileUtilities.changeFileExt(p.f.getName(), ".md");
 
       if (npm.title() != null) {
@@ -343,6 +370,7 @@ public class AIProcessor {
                 JsonParser.compose(r.resource, true) +
                 "\r\n```\r\n";
       }
+      md = MD_PREFIX + md;
       if (r.filename == null) {
         r.filename = tail(r.resource.asString("resourceType")) + "-" + r.resource.asString("id") + ".html";
       }

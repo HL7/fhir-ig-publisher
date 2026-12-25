@@ -24,8 +24,9 @@ import org.hl7.fhir.igtools.publisher.realm.RealmBusinessRules;
 import org.hl7.fhir.igtools.publisher.realm.USRealmBusinessRules;
 import org.hl7.fhir.igtools.renderers.ValidationPresenter;
 import org.hl7.fhir.igtools.spreadsheets.IgSpreadsheetParser;
-import org.hl7.fhir.igtools.spreadsheets.MappingSpace;
+import org.hl7.fhir.utilities.MappingSpace;
 import org.hl7.fhir.igtools.templates.TemplateManager;
+import org.hl7.fhir.igtools.templates.TrustedTemplates;
 import org.hl7.fhir.model.Base;
 import org.hl7.fhir.model.ModelContext;
 import org.hl7.fhir.model.core.Enumerations.PublicationStatus;
@@ -64,6 +65,7 @@ import org.hl7.fhir.utilities.UserDataNames;
 import org.hl7.fhir.utilities.*;
 import org.hl7.fhir.utilities.filesystem.CSFile;
 import org.hl7.fhir.utilities.filesystem.ManagedFileAccess;
+import org.hl7.fhir.utilities.http.HTTPResult;
 import org.hl7.fhir.utilities.http.ManagedWebAccess;
 import org.hl7.fhir.utilities.i18n.*;
 import org.hl7.fhir.utilities.json.JsonException;
@@ -155,6 +157,8 @@ public class PublisherIGLoader extends PublisherBase {
     }
 
     pf.templateManager = new TemplateManager(pf.pcm, pf.logger);
+    pf.templateManager.setTrustTemplate(settings.getTrustTemplate());
+    pf.templateManager.setSourceFolder(settings.getCopiedFrom());
     pf.templateProvider = new IGPublisherLiquidTemplateServices();
     pf.extensionTracker = new ExtensionTracker();
     log("Package Cache: "+ pf.pcm.getFolder());
@@ -164,25 +168,32 @@ public class PublisherIGLoader extends PublisherBase {
     }
     pf.fetcher.setRootDir(pf.rootDir);
     pf.fetcher.setResourceDirs(pf.resourceDirs);
+    ImageSourceRenderer.initPlantUmlSecurity();
     if (settings.getConfigFile() != null && focusDir().contains(" ")) {
       throw new Error("There is a space in the folder path: \""+focusDir()+"\". Please fix your directory arrangement to remove the space and try again");
     }
     if (settings.getConfigFile() != null) {
-      File ckm = new File(Utilities.path(focusDir(), "ckm.ini"));
+      // before anything reads the IG's files: sushi (run next) follows links too, and its errors quote what it read
+      // into the log, which the ci-build publishes
+      log("Checking the IG's folder for links to outside it");
+      List<String> linksOut = checkNoLinksOut(focusDir());
+      checkNoCommittedScripts(focusDir());
+      confineFileAccess(focusDir(), linksOut);
+      File ckm = ManagedFileAccess.file(Utilities.path(focusDir(), "ckm.ini"));
       if (ckm.exists()) {
         IniFile ini = new IniFile(ckm.getAbsolutePath());
         if (ini.getBooleanProperty("ckm", "process")) {
-          if (!new CKMClient().process(ini, new File(Utilities.path(focusDir(), ini.getStringProperty("ckm", "destination"))))) {
+          if (!new CKMClient().process(ini, ManagedFileAccess.file(Utilities.path(focusDir(), ini.getStringProperty("ckm", "destination"))))) {
             throw new Error("Failed to process CKM API - stopping");
           }
         }
       }
-      File fsh = new File(Utilities.path(focusDir(), "fsh"));
+      File fsh = ManagedFileAccess.file(Utilities.path(focusDir(), "fsh"));
       if (fsh.exists() && fsh.isDirectory() && !settings.isNoSushi()) {
         runSushi(fsh);
         pf.isSushi = true;
       } else {
-        File fsh2 = new File(Utilities.path(focusDir(), "input", "fsh"));
+        File fsh2 = ManagedFileAccess.file(Utilities.path(focusDir(), "input", "fsh"));
         if (fsh2.exists() && fsh2.isDirectory() && !settings.isNoSushi()) {
           runSushi(fsh);
           pf.isSushi = true;
@@ -210,7 +221,7 @@ public class PublisherIGLoader extends PublisherBase {
     }
     try {
       prescanSushiConfig(focusDir());
-      new FSHRunner(this).runFsh(new File(FileUtilities.getDirectoryForFile(fsh.getAbsolutePath())), settings.getMode());
+      new FSHRunner(this).runFsh(ManagedFileAccess.file(FileUtilities.getDirectoryForFile(fsh.getAbsolutePath())), ManagedFileAccess.file(focusDir()), settings.getMode());
     } catch (Exception | Error e) {
       if (watchSession != null) {
         try {
@@ -232,7 +243,7 @@ public class PublisherIGLoader extends PublisherBase {
 
   private void prescanSushiConfig(String dir) throws IOException {
     // resolve packages for Sushi in advance
-    File sc = new File(Utilities.path(dir, "sushi-config.yaml"));
+    File sc = ManagedFileAccess.file(Utilities.path(dir, "sushi-config.yaml"));
     if (sc.exists()) {
       List<String> lines = Files.readAllLines(sc.toPath());
       boolean indeps = false;
@@ -297,11 +308,11 @@ public class PublisherIGLoader extends PublisherBase {
     if (settings.getConfigFile().endsWith(File.separatorChar+".")) {
       settings.setConfigFile(settings.getConfigFile().substring(0, settings.getConfigFile().length() - 2));
     }
-    File cf = settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD ? new File(settings.getConfigFile()) : new CSFile(settings.getConfigFile());
+    File cf = settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD ? ManagedFileAccess.file(settings.getConfigFile()) : ManagedFileAccess.csfile(settings.getConfigFile());
     if (!cf.exists())
       return null;
     if (cf.isDirectory())
-      cf = settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD ? new File(Utilities.path(settings.getConfigFile(), "ig.ini")) : new CSFile(Utilities.path(settings.getConfigFile(), "ig.ini"));
+      cf = settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD ? ManagedFileAccess.file(Utilities.path(settings.getConfigFile(), "ig.ini")) : ManagedFileAccess.csfile(Utilities.path(settings.getConfigFile(), "ig.ini"));
     if (!cf.exists())
       return null;
     String s = FileUtilities.fileToString(cf);
@@ -321,7 +332,7 @@ public class PublisherIGLoader extends PublisherBase {
       log("Root directory: " + pf.rootDir);
     }
     pf.fetcher.setRootDir(pf.rootDir);
-    pf.killFile = new File(Utilities.path(pf.rootDir, "ig-publisher.kill"));
+    pf.killFile = ManagedFileAccess.file(Utilities.path(pf.rootDir, "ig-publisher.kill"));
     // ok, first we load the template
     String templateName = ini.getStringProperty("IG", "template");
     if (templateName == null)
@@ -367,7 +378,9 @@ public class PublisherIGLoader extends PublisherBase {
     } catch (Exception e) {
       throw new Exception("Error Parsing File "+ pf.igName +": "+e.getMessage(), e);
     }
+    checkTrustedTemplateSource(pf.packageId(), false);
     pf.templateManager.loadTemplateOverrides(ini, pf.rootDir);
+    allowTemplateOverrideFolders();
     try {
       pf.template = pf.templateManager.loadTemplate(templateName, pf.rootDir, pf.packageId(), settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD, pf.logOptions.contains("template"), false); // Rapido has to produce every fragment that a full build does
     } catch (Throwable e) {
@@ -430,7 +443,6 @@ public class PublisherIGLoader extends PublisherBase {
     pf.outputDir = Utilities.path(pf.rootDir, "output");
     pf.setSignatureAsR6(VersionUtilities.isR6Plus(pf.version));
     List<String> relatedIGParams = new ArrayList<>();
-    ValidationOptions.R5BundleRelativeReferencePolicy r5BundleRelativeReferencePolicy = ValidationOptions.R5BundleRelativeReferencePolicy.DEFAULT;
 
     Map<String, String> expParamMap = new HashMap<>();
     boolean allowExtensibleWarnings = false;
@@ -510,7 +522,16 @@ public class PublisherIGLoader extends PublisherBase {
           pf.qaDir = Utilities.path(pf.rootDir, p.getValue());
           break;
         case "path-tx-cache":
-          pf.vsCache = Paths.get(p.getValue()).isAbsolute() ? p.getValue() : Utilities.path(pf.rootDir, p.getValue());
+          String txCache = txCachePath(pf.repoRoot, pf.rootDir, p.getValue());
+          if (txCache != null) {
+            pf.vsCache = txCache;
+          } else {
+            // the publisher deletes files in the cache folder (all but three of them on the ci-build), so it has to be the IG's own
+            pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher,
+                ValidationMessage.IssueType.BUSINESSRULE, "ImplementationGuide.definition.parameter[path-tx-cache]",
+                "The path-tx-cache '"+p.getValue()+"' is outside the IG's folder, so it has been ignored: the terminology cache is "+pf.vsCache,
+                ValidationMessage.IssueSeverity.ERROR));
+          }
           break;
         case "path-liquid":
           liquid1.add(p.getValue());
@@ -523,15 +544,13 @@ public class PublisherIGLoader extends PublisherBase {
           break;
         case "path-temp":
           pf.tempDir = Utilities.path(pf.rootDir, p.getValue());
-          if (!pf.tempDir.startsWith(pf.rootDir))
-            throw new Exception("Temp directory must be a sub-folder of the base directory");
+          checkInsideRoot(pf.tempDir, "temp");
           break;
         case "path-output":
           if (settings.getMode() != PublisherUtils.IGBuildMode.WEBSERVER) {
             // Can't override outputDir if building using webserver
             pf.outputDir = Utilities.path(pf.rootDir, p.getValue());
-            if (!pf.outputDir.startsWith(pf.rootDir))
-              throw new Exception("Output directory must be a sub-folder of the base directory");
+            checkInsideRoot(pf.outputDir, "output");
           }
           break;
         case "path-history":
@@ -593,6 +612,9 @@ public class PublisherIGLoader extends PublisherBase {
         case "path-binary":
           pf.binaryPaths.add(Utilities.path(pf.rootDir, p.getValue()));
           break;
+        case "path-image-source":
+          pf.imageSourceDirs.add(Utilities.path(pf.rootDir, p.getValue()));
+          break;
         case "show-inherited-invariants":
           pf.allInvariants = "true".equals(p.getValue());
           break;
@@ -607,7 +629,9 @@ public class PublisherIGLoader extends PublisherBase {
           }
           break;
         case "apply-copyright":
-          if (p.getValue().equals("true")) {
+          // only when the IG has a copyright: getCopyrightElement() makes an empty one if it hasn't, and that went
+          // into every resource (and, for R4 types without copyright, into an empty cross-version extension)
+          if (p.getValue().equals("true") && pf.sourceIg.hasCopyright()) {
             pf.copyright = pf.sourceIg.getCopyrightElement();
           }
           break;
@@ -647,7 +671,9 @@ public class PublisherIGLoader extends PublisherBase {
           }
           break;
         case "default-copyright":
-          if (p.getValue().equals("true")) {
+          // only when the IG has a copyright: getCopyrightElement() makes an empty one if it hasn't, and that went
+          // into every resource (and, for R4 types without copyright, into an empty cross-version extension)
+          if (p.getValue().equals("true") && pf.sourceIg.hasCopyright()) {
             pf.defaultCopyright = pf.sourceIg.getCopyrightElement();
           }
           break;
@@ -708,7 +734,7 @@ public class PublisherIGLoader extends PublisherBase {
           pf.additionalResourceFiles.add(p.getValue());
           try {
             StructureDefinition sd;
-            try (FileInputStream in = new FileInputStream(Utilities.path(pf.rootDir, p.getValue()))) {
+            try (FileInputStream in = ManagedFileAccess.inStream(Utilities.path(pf.rootDir, p.getValue()))) {
               sd = (StructureDefinition) new XmlParser(ModelContext.fullCoreContext()).parse(in);
             }
             if (sd.hasExtension(ExtensionDefinitions.EXT_ADDITIONAL_RESOURCE)) {
@@ -737,6 +763,18 @@ public class PublisherIGLoader extends PublisherBase {
           break;
         case "allow-extensible-warnings":
           allowExtensibleWarnings = p.getValue().equals("true");
+          break;
+        case "fhirpath-types-case-insensitive":
+          // FHIRPath type names in is, as and ofType match FHIR types whatever their case (String is FHIR.string).
+          // For IGs whose invariants were written for engines that did that: other FHIRPath engines don't
+          pf.fhirPathTypesCaseInsensitive = "true".equals(p.getValue());
+          if (pf.fhirPathTypesCaseInsensitive) {
+            pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.BUSINESSRULE,
+                "ImplementationGuide.definition.parameter[fhirpath-types-case-insensitive]",
+                "FHIRPath type names in is, as and ofType are case insensitive in this IG (fhirpath-types-case-insensitive). This is strongly discouraged: "
+                + "other FHIRPath engines don't do this, so the invariants should use the right type names (FHIR.string, not String)",
+                ValidationMessage.IssueSeverity.WARNING));
+          }
           break;
         case "version-comparison":
           if (pf.comparisonVersions == null) {
@@ -811,17 +849,18 @@ public class PublisherIGLoader extends PublisherBase {
           break;
         case "page-factory":
           dir = Utilities.path(pf.rootDir, "temp", "factory-pages", "factory"+ pf.pageFactories.size());
+          checkInsideRoot(dir, "page factory");
           FileUtilities.createDirectory(dir);
           pf.pageFactories.add(new PageFactory(Utilities.path(pf.rootDir, p.getValue()), dir));
           pf.pagesDirs.add(dir);
           break;
         case "i18n-default-lang":
           pf.hasTranslations = true;
-          pf.defaultTranslationLang = p.getValue();
+          pf.defaultTranslationLang = checkTranslationLang(pc, p.getValue());
           break;
         case "i18n-lang":
           pf.hasTranslations = true;
-          pf.translationLangs.add(p.getValue());
+          pf.translationLangs.add(checkTranslationLang(pc, p.getValue()));
           break;
         case "translation-supplements":
         case "translation-sources":
@@ -845,6 +884,9 @@ public class PublisherIGLoader extends PublisherBase {
           if (pf.pageHeadingLevel < 1 || pf.pageHeadingLevel > 6) {
             throw new FHIRException("Unknown value for 'page-heading-level' of '"+p.getValue()+"': it must be a heading level from 1 to 6");
           }
+          break;
+        case "instance-hyperlinks":
+          pf.instanceHyperlinks = PublisherUtils.InstanceHyperlinksMode.fromCode(p.getValue());
           break;
         case "accessibility-checks":
           if (!Utilities.existsInList(p.getValue(), "true", "false")) {
@@ -929,8 +971,9 @@ public class PublisherIGLoader extends PublisherBase {
         case "no-xig-link":
           pf.noXigLink = "true".equals(p.getValue());
           break;
-        case "r5-bundle-relative-reference-policy" :
-          r5BundleRelativeReferencePolicy = ValidationOptions.R5BundleRelativeReferencePolicy.fromCode(p.getValue());
+        case "suppress-draft-warnings-for-package":
+          // draft resources from this package aren't reported as draft: there's nothing an editor can do about them
+          pf.suppressedDraftPackages.add(p.getValue());
           break;
         case "suppress-mappings":
           if ("*".equals(p.getValue())) {
@@ -973,6 +1016,15 @@ public class PublisherIGLoader extends PublisherBase {
             throw new Error("Cannot set signatures-using-r6-method to false with version "+pf.version);
           }
           break;
+        case "signatures-jades":
+          // sign as Josh Mandel's JAdES proposal has it (for discussion): see PublisherSigner.jades
+          pf.setSignatureJades("true".equals(p.getValue()));
+          break;
+        case "signatures-agent-who":
+          // true: the signer's who is derived from the certificate; false: left as the IG has it;
+          // anything else: the agent's who (a reference if it looks like one, otherwise a display)
+          pf.setSignatureAgentWho(p.getValue());
+          break;
         default:
           if (pc.startsWith("wantGen-")) {
             String code = pc.substring(8);
@@ -997,21 +1049,42 @@ public class PublisherIGLoader extends PublisherBase {
       }
     }
     if (ini.hasProperty("IG", "jekyll-timeout")) { //todo: consider adding this to ImplementationGuideDefinitionParameterComponent
-      pf.jekyllTimeout = ini.getLongProperty("IG", "jekyll-timeout") * 1000;
+      pf.jekyllTimeout = jekyllTimeout(ini.getLongProperty("IG", "jekyll-timeout") * 1000, settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD);
+      if (pf.jekyllTimeout < ini.getLongProperty("IG", "jekyll-timeout") * 1000) {
+        log("jekyll-timeout in ig.ini is "+ini.getLongProperty("IG", "jekyll-timeout")+" seconds, but the ci-build allows Jekyll at most "+(MAX_CI_JEKYLL_TIMEOUT/1000)+" seconds");
+      }
     }
 
-    if (pf.template.isDevMode() && !settings.isRapidoMode()) {
-      // (Rapido hashes the template, and clears the temp folder itself when it changes: clearing it here would throw
-      // away what Rapido reuses, in every build with a local template)
-      FileUtilities.clearDirectory(pf.tempDir);
+    // before either is cleared or written to
+    if (settings.getMode() != PublisherUtils.IGBuildMode.WEBSERVER) {
+      checkInsideRoot(pf.tempDir, "temp");
+      checkInsideRoot(pf.outputDir, "output");
+    }
+    if (!settings.isRapidoMode()) {
+      // Every build other than Rapido starts with an empty pages folder (pf.tempDir - temp/pages with the HL7
+      // templates). Nothing a build writes there is reused by the next one, and Jekyll renders whatever it finds
+      // there, so a page or include left behind by an earlier build (an older template, a page since removed) would
+      // otherwise be published again. The rest of temp (qa, diagrams) is kept.
+      // (Rapido hashes the template, and clears the temp folder itself when it changes, and removes what files no
+      // longer write: clearing it here would throw away what Rapido reuses)
+      if (ManagedFileAccess.file(pf.tempDir).getCanonicalPath().equals(ManagedFileAccess.file(Utilities.path(pf.rootDir, "temp")).getCanonicalPath())) {
+        PublisherUtils.clearFolder(pf.tempDir, "qa", "diagrams");
+      } else {
+        PublisherUtils.clearFolder(pf.tempDir);
+      }
     } else {
-      File fTempDir = new File(pf.tempDir);
+      File fTempDir = ManagedFileAccess.file(pf.tempDir);
       if (fTempDir.exists()) {
         {
           for (File ff : fTempDir.listFiles()) {
-            if (ff.getName().startsWith("comparison-") && ff.isDirectory()) {
-              FileUtilities.clearDirectory(ff.getAbsolutePath());
-              ff.delete();
+            if (ff.getName().startsWith("comparison-")) {
+              if (Files.isSymbolicLink(ff.toPath())) {
+                // the link, not what it links to
+                ff.delete();
+              } else if (ff.isDirectory()) {
+                PublisherUtils.clearFolder(ff.getAbsolutePath());
+                ff.delete();
+              }
             }
           }
         }
@@ -1033,14 +1106,9 @@ public class PublisherIGLoader extends PublisherBase {
       pf.resourceDirs.add(Utilities.path(pf.rootDir, "resources"));
     if (pf.pagesDirs.isEmpty())
       pf.pagesDirs.add(Utilities.path(pf.rootDir, "pages"));
+    // otherwise the IG's own txCache folder (or its path-tx-cache), set when the IG's parameters were read
     if (settings.getMode() == PublisherUtils.IGBuildMode.WEBSERVER)
       pf.vsCache = Utilities.path(System.getProperty("java.io.tmpdir"), "fhircache");
-    else if (pf.vsCache == null) {
-      if (settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD)
-        pf.vsCache = Utilities.path(System.getProperty("java.io.tmpdir"), "fhircache");
-      else
-        pf.vsCache = Utilities.path(System.getProperty("user.home"), "fhircache");
-    }
 
     logDebugMessage(LogCategory.INIT, "Check folders");
     List<String> extraDirs = new ArrayList<String>();
@@ -1057,8 +1125,10 @@ public class PublisherIGLoader extends PublisherBase {
     for (String s : pf.resourceDirs) {
       logDebugMessage(LogCategory.INIT, "Source: "+s);
       if (s.endsWith(File.separator+"*")) {
+        // a folder/* entry was scanned for its sub-folders (above): it isn't a folder itself, and on Windows, where *
+        // can't be in a name, asking file access about it fails
         missingDirs.add(s);
-
+        continue;
       }
       if (!checkDir(s, true))
         missingDirs.add(s);
@@ -1074,11 +1144,13 @@ public class PublisherIGLoader extends PublisherBase {
     }
     pf.pagesDirs.removeAll(missingDirs);
     checkPageResourceDirOverlap();
+    checkPagePreProcessDirOverlap();
+    checkFoldersInsideRoot();
 
     logDebugMessage(LogCategory.INIT, "Output: "+ pf.outputDir);
     forceDir(pf.outputDir);
     setUpWatchOutput();
-    FileUtilities.clearDirectory(pf.outputDir);
+    PublisherUtils.clearFolder(pf.outputDir);
     if (pf.qaDir != null) {
       logDebugMessage(LogCategory.INIT, "QA Dir: "+ pf.qaDir);
       forceDir(pf.qaDir);
@@ -1095,17 +1167,17 @@ public class PublisherIGLoader extends PublisherBase {
     FileUtilities.createDirectory(pf.vsCache);
     if (settings.getCacheOption() == PublisherUtils.CacheOption.CLEAR_ALL) {
       log("Terminology Cache is at "+ pf.vsCache +". Clearing now");
-      FileUtilities.clearDirectory(pf.vsCache);
+      PublisherUtils.clearFolder(pf.vsCache);
     } else if (settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD) {
       log("Terminology Cache is at "+ pf.vsCache +". Trimming now");
-      FileUtilities.clearDirectory(pf.vsCache, "snomed.cache", "loinc.cache", "ucum.cache");
+      PublisherUtils.clearFolder(pf.vsCache, "snomed.cache", "loinc.cache", "ucum.cache");
     } else if (settings.getCacheOption() == PublisherUtils.CacheOption.CLEAR_ERRORS) {
       log("Terminology Cache is at "+ pf.vsCache +". Clearing Errors now");
       logDebugMessage(LogCategory.INIT, "Deleted "+Integer.toString(clearErrors(pf.vsCache))+" files");
     } else {
       log("Terminology Cache is at "+ pf.vsCache +". "+Integer.toString(FileUtilities.countFilesInDirectory(pf.vsCache))+" files in cache");
     }
-    if (!new File(pf.vsCache).exists())
+    if (!ManagedFileAccess.file(pf.vsCache).exists())
       throw new Exception("Unable to access or create the cache directory at "+ pf.vsCache);
     logDebugMessage(LogCategory.INIT, "Load Terminology Cache from "+ pf.vsCache);
 
@@ -1136,6 +1208,11 @@ public class PublisherIGLoader extends PublisherBase {
         pf.txLog = null;
       } else {
         log("Connect to Terminology Server at "+ settings.getTxServer()+(settings.getEcosystem() == null ? " (no ecosystem)" : " (ecosystem: "+settings.getEcosystem()+")"));
+        // an IG that may send code systems the server supports itself (igs-with-special-codesystems.json) sends it a token
+        String specialCodeSystems = SpecialCodeSystemsAccess.apply(pf.sourceIg != null || pf.publishedIg != null ? pf.packageId() : pf.npmName, settings.getTxServer());
+        if (specialCodeSystems != null) {
+          log(specialCodeSystems);
+        }
         pf.context.connectToTSServer(txClientFactory(), settings.getTxServer(), "fhir/publisher", pf.txLog, settings.getEcosystem());
       }
     } else {
@@ -1229,6 +1306,7 @@ public class PublisherIGLoader extends PublisherBase {
       }
     }
 
+    TrustedScripts.setJekyllSource(pf.tempDir);
     pf.inspector = new HTMLInspector(pf.context, pf.outputDir, pf.specMaps, pf.linkSpecMaps, this, pf.igpkp.getCanonical(), pf.packageId(), pf.sourceIg.getVersion(),
             pf.trackedFragments, pf.fileList, pf.module,
             settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD || settings.getMode() == PublisherUtils.IGBuildMode.WEBSERVER, settings.isTrackFragments() ? pf.fragmentUses : null,
@@ -1242,6 +1320,9 @@ public class PublisherIGLoader extends PublisherBase {
     pf.inspector.getManual().add("qa-tx.html");
     pf.inspector.getManual().add("qa-ipreview.html");
     pf.inspector.setExemptHtmlPatterns(pf.getExemptHtmlPatterns());
+    // a build for publication is as strict about active content as the ci-build, unless the publisher's own policy
+    // says otherwise (-publish-allow-active-content)
+    pf.inspector.setPublishing((settings.isPublishing() || settings.isPublicationProcess()) && !settings.isPublishAllowActiveContent());
     pf.inspector.setPageHeadingLevel(pf.pageHeadingLevel);
     pf.inspector.setAccessibilityChecks(pf.accessibilityChecks);
     // the in-page accessibility check panel is for authors looking at their own local build: never on the
@@ -1329,36 +1410,41 @@ public class PublisherIGLoader extends PublisherBase {
     hs.registerFunction(new TerminologyFunctions.ValidateVSFunction());
     hs.registerFunction(new TerminologyFunctions.TranslateFunction());
 
-    pf.validator = new InstanceValidator(pf.context, hs, pf.context.getXVer(), pf.validatorSession, new ValidatorSettings()); // todo: host services for reference resolution....
-    pf.validator.setAllowXsiLocation(true);
-    pf.validator.setNoBindingMsgSuppressed(true);
-    pf.validator.setNoExtensibleWarnings(!allowExtensibleWarnings);
-    pf.validator.setHintAboutNonMustSupport(pf.hintAboutNonMustSupport);
-    pf.validator.setAnyExtensionsAllowed(pf.anyExtensionsAllowed);
-    pf.validator.setAllowExamples(true);
-    pf.validator.setCrumbTrails(true);
-    pf.validator.setWantCheckSnapshotUnchanged(true);
-    pf.validator.setForPublication(true);
-    pf.validator.setEnforceAggregationOutsideBundles(false);
-    pf.validator.getSettings().setDisplayWarningMode(pf.displayWarnings);
+    pf.validatorSettings = new ValidatorSettings();
+    pf.validator = new InstanceValidator(pf.context, hs, pf.context.getXVer()); // todo: host services for reference resolution....
+    pf.validatorSettings.setAllowXsiLocation(true);
+    pf.validatorSettings.setNoBindingMsgSuppressed(true);
+    pf.validatorSettings.setNoExtensibleWarnings(!allowExtensibleWarnings);
+    pf.validatorSettings.setHintAboutNonMustSupport(pf.hintAboutNonMustSupport);
+    pf.validatorSettings.setAnyExtensionsAllowed(pf.anyExtensionsAllowed);
+    pf.validatorSettings.setAllowExamplesInReferences(true);
+    pf.validatorSettings.setCrumbTrails(true);
+    pf.validatorSettings.setWantCheckSnapshotUnchanged(true);
+    pf.validatorSettings.setForPublication(true);
+    pf.validatorSettings.setEnforceAggregationOutsideBundles(false);
+    // the proposal to leave patient comments out of what a signature signs is being tested at the signatures
+    // connectathon. This will be revisited once the connectathon is over
+    pf.validatorSettings.setSignaturesIgnorePatientComments(true);
+    pf.validatorSettings.setDisplayWarningMode(pf.displayWarnings);
     pf.cu = new ContextUtilities(pf.context, pf.suppressedMappings);
 
-    pf.pvalidator = new ProfileValidator(pf.context, pf.validator.getSettings(), pf.context.getXVer(), pf.validatorSession);
-    pf.csvalidator = new CodeSystemValidator(pf.context, pf.validator.getSettings(), pf.context.getXVer(), pf.validatorSession);
+    pf.pvalidator = new ProfileValidator(pf.context, pf.context.getXVer());
+    pf.csvalidator = new CodeSystemValidator(pf.context, pf.context.getXVer());
     pf.pvalidator.setCheckAggregation(pf.checkAggregation);
-    pf.validator.setShowMessagesFromReferences(pf.showReferenceMessages);
-    pf.validator.getExtensionDomains().addAll(extensionDomains);
-    pf.validator.setNoExperimentalContent(pf.noExperimentalContent);
-    pf.validator.getExtensionDomains().add(ExtensionDefinitions.EXT_PRIVATE_BASE);
+    pf.validatorSettings.setShowMessagesFromReferences(pf.showReferenceMessages);
+    pf.validatorSettings.getExtensionDomains().addAll(extensionDomains);
+    pf.validatorSettings.setNoExperimentalContent(pf.noExperimentalContent);
+    pf.validatorSettings.getSuppressedDraftPackages().addAll(pf.suppressedDraftPackages);
+    pf.validatorSettings.setFhirPathTypesCaseInsensitive(pf.fhirPathTypesCaseInsensitive);
+    pf.validatorSettings.getExtensionDomains().add(ExtensionDefinitions.EXT_PRIVATE_BASE);
     pf.validationFetcher = new ValidationServices(pf.context, pf.igpkp, pf.sourceIg, pf.fileList, pf.npmList, pf.bundleReferencesResolve, pf.specMaps, pf.linkSpecMaps, pf.module, allLangs());
     pf.validator.setFetcher(pf.validationFetcher);
     pf.validator.setPolicyAdvisor(pf.validationFetcher);
-    pf.validator.getSettings().setR5BundleRelativeReferencePolicy(r5BundleRelativeReferencePolicy);
 
     if (!pf.generateVersions.isEmpty()) {
       Collections.sort(pf.generateVersions);
-      pf.validator.getSettings().setMinVersion(VersionUtilities.getMajMin(pf.generateVersions.get(0)));
-      pf.validator.getSettings().setMaxVersion(VersionUtilities.getMajMin(pf.generateVersions.get(pf.generateVersions.size()-1)));
+      pf.validatorSettings.setMinVersion(VersionUtilities.getMajMin(pf.generateVersions.get(0)));
+      pf.validatorSettings.setMaxVersion(VersionUtilities.getMajMin(pf.generateVersions.get(pf.generateVersions.size()-1)));
     }
 
     pf.otherFilesStartup.add(Utilities.path(pf.tempDir, "_data"));
@@ -1383,6 +1469,7 @@ public class PublisherIGLoader extends PublisherBase {
       pf.spreadsheets.add(e.getValue().primitiveValue());
     }
     ExtensionUtilities.removeExtension(pf.sourceIg, ExtensionDefinitions.EXT_IGP_SPREADSHEET);
+    checkNoSpreadsheets(pf.spreadsheets);
 
     for (Extension e : pf.sourceIg.getExtensionsByUrl(ExtensionDefinitions.EXT_IGP_MAPPING_CSV)) {
       pf.mappings.add(e.getValue().primitiveValue());
@@ -1447,10 +1534,10 @@ public class PublisherIGLoader extends PublisherBase {
     if (settings.isWatchMode()) {
       log("The output folder "+ pf.outputDir +" is, or is inside, the temp folder's "+ WATCH_OUTPUT_STAGING +", so it is emptied on each rebuild");
     }
-    if (new File(staging).exists() && !nested(staging, pf.outputDir)) {
+    if (ManagedFileAccess.file(staging).exists() && !nested(staging, pf.outputDir)) {
       // left by a watch session: it isn't part of this build
       try {
-        FileUtils.deleteDirectory(new File(staging));
+        FileUtils.deleteDirectory(ManagedFileAccess.file(staging));
       } catch (IOException e) {
         log("Unable to delete "+ staging +", left by a watch session (it isn't used by this build): "+e.getMessage());
       }
@@ -1478,7 +1565,7 @@ public class PublisherIGLoader extends PublisherBase {
     logDebugMessage(LogCategory.INIT, "Temp: "+ pf.tempDir);
     if (pf.watchOutputDir != null) {
       // everything but the staging folder, which already has what this build wrote to the output so far
-      File[] children = new File(pf.tempDir).listFiles();
+      File[] children = ManagedFileAccess.file(pf.tempDir).listFiles();
       if (children != null) {
         for (File f : children) {
           if (!f.getName().equals(WATCH_OUTPUT_STAGING)) {
@@ -1487,7 +1574,7 @@ public class PublisherIGLoader extends PublisherBase {
         }
       }
     } else {
-      FileUtilities.clearDirectory(pf.tempDir);
+      PublisherUtils.clearFolder(pf.tempDir);
     }
     forceDir(pf.tempDir);
     forceDir(Utilities.path(pf.tempDir, "_includes"));
@@ -1512,6 +1599,44 @@ public class PublisherIGLoader extends PublisherBase {
     pf.rootDir = settings.getConfigFile();
     pf.outputDir = Utilities.path(pf.rootDir, "output");
     pf.tempDir = Utilities.path(pf.rootDir, "temp");
+    checkInsideRoot(pf.outputDir, "output");
+    checkInsideRoot(pf.tempDir, "temp");
+    checkTrustedTemplateSource(pf.templateInfo.asString("name"), true);
+  }
+
+  /**
+   * On the ci-build, a build that claims the package id of a trusted template must be that template, built from its
+   * own repository: the ci-build publishes it as the #current build of that package id, which other IGs then trust.
+   * An IG can't claim such a package id at all.
+   *
+   * Where the build comes from is what the ci-build said (-repo, -target) and what git says (the origin remote): none
+   * of those come from the repository's content. Every one of them that is known must name the template's repository
+   */
+  void checkTrustedTemplateSource(String packageId, boolean isTemplate) throws IOException {
+    if (settings.getMode() != PublisherUtils.IGBuildMode.AUTOBUILD || !TrustedTemplates.isTrusted(packageId)) {
+      return;
+    }
+    if (!isTemplate) {
+      throw new FHIRException("The package id '"+packageId+"' belongs to a trusted IG template, so an IG can't use it");
+    }
+    String expected = TrustedTemplates.getRepository(packageId);
+    if (expected == null) {
+      throw new FHIRException("The template '"+packageId+"' is a trusted template, but the repository it is built from hasn't been recorded (TrustedTemplates), so it can't be built on the ci-build");
+    }
+    List<String> sources = new ArrayList<>();
+    for (String s : new String[] { settings.getRepoSource(), settings.getTargetOutput(), GitUtilities.getGitSource(ManagedFileAccess.file(pf.rootDir)) }) {
+      if (!Utilities.noString(s)) {
+        sources.add(s);
+      }
+    }
+    if (sources.isEmpty()) {
+      throw new FHIRException("The template '"+packageId+"' is a trusted template, and it isn't known what repository this build is from, so it can't be built on the ci-build");
+    }
+    for (String s : sources) {
+      if (!TrustedTemplates.isBuiltFrom(packageId, s)) {
+        throw new FHIRException("The template '"+packageId+"' is a trusted template, so on the ci-build it can only be built from https://github.com/"+expected+", not "+s);
+      }
+    }
   }
 
 
@@ -1611,6 +1736,10 @@ public class PublisherIGLoader extends PublisherBase {
       pf.prePagesDirs.add(path);
       String prePagesXslt = null;
       if (pp.has("transform")) {
+        // a transform is the template running its own code (xslt), so only a trusted template can have one
+        if (!pf.template.canExecute()) {
+          throw new FHIRException("Unable to use the pre-process transform '"+str(pp, "transform")+"' for "+str(pp, "folder")+" as "+pf.template.getUntrustedReason());
+        }
         prePagesXslt = Utilities.path(root, str(pp, "transform"));
         checkFile(prePagesXslt);
       }
@@ -1636,12 +1765,35 @@ public class PublisherIGLoader extends PublisherBase {
   }
 
 
+  /**
+   * phrases that have been changed in the validator messages. Suppressed messages that
+   * use the old phrasing are updated (and the file saved) when it's loaded, so that
+   * they continue to match. Pairs are old, new
+   */
+  private static final String[][] SUPPRESSED_MESSAGE_CORRECTIONS = {
+    { "was not found in the value set", "is not in the value set" },
+    { "(the validator", "(note that the validator" },
+  };
+
+  private String correctSuppressedMessages(String s) {
+    for (String[] c : SUPPRESSED_MESSAGE_CORRECTIONS) {
+      s = s.replace(c[0], c[1]);
+    }
+    return s;
+  }
+
   private void loadSuppressedMessages(String messageFile, String path) throws Exception {
-    File f = new File(messageFile);
+    File f = ManagedFileAccess.file(messageFile);
     if (!f.exists()) {
       this.pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.NOTFOUND, path, "Supressed messages file not found", ValidationMessage.IssueSeverity.ERROR));
     } else {
       String s = FileUtilities.fileToString(messageFile);
+      String fixed = correctSuppressedMessages(s);
+      if (!fixed.equals(s)) {
+        FileUtilities.stringToFile(fixed, messageFile);
+        log("Updated suppressed messages in "+messageFile+" to match changed validator message wording");
+        s = fixed;
+      }
       if (s.toLowerCase().startsWith("== suppressed messages ==")) {
         String[] lines = s.split("\\r?\\n");
         String reason = null;
@@ -1662,7 +1814,7 @@ public class PublisherIGLoader extends PublisherBase {
         }
       } else {
         this.pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.NOTFOUND, path, "Supressed messages file is not using the new format (see https://confluence.hl7.org/display/FHIR/Implementation+Guide+Parameters)", ValidationMessage.IssueSeverity.ERROR));
-        try (InputStreamReader r = new InputStreamReader(new FileInputStream(messageFile))) {
+        try (InputStreamReader r = new InputStreamReader(ManagedFileAccess.inStream(messageFile))) {
           StringBuilder b = new StringBuilder();
           while (r.ready()) {
             char c = (char) r.read();
@@ -1682,7 +1834,7 @@ public class PublisherIGLoader extends PublisherBase {
 
 
   private int clearErrors(String dirName) throws FileNotFoundException, IOException {
-    File dir = new File(dirName);
+    File dir = ManagedFileAccess.file(dirName);
     int i = 0;
     for (File f : dir.listFiles()) {
       String s = FileUtilities.fileToString(f);
@@ -2151,6 +2303,199 @@ public class PublisherIGLoader extends PublisherBase {
     return dep;
   }
 
+  /** the longest the ci-build lets Jekyll run (ms), whatever ig.ini says: the ci-build kills the whole build at 10 hours */
+  public static final long MAX_CI_JEKYLL_TIMEOUT = 60 * 60 * 1000;
+
+  /** the Jekyll timeout the IG asks for (ms), but no more than MAX_CI_JEKYLL_TIMEOUT on the ci-build */
+  static long jekyllTimeout(long requested, boolean ciBuild) {
+    return ciBuild ? Math.min(requested, MAX_CI_JEKYLL_TIMEOUT) : requested;
+  }
+
+  /**
+   * The folder path-tx-cache names (relative to the IG root, or absolute), or null if it isn't inside the IG's folder
+   * (the folder ig.ini is in). Symbolic links are followed, as far as the path exists, since a repository can have one.
+   * Not normalised first: in input/../x, the .. goes up from where input really is. What's returned is where the folder
+   * really is (see ManagedFileAccess.realPath), so the folder that's used is the one that was checked
+   */
+  static String txCachePath(String repoRoot, String rootDir, String value) {
+    String path = Paths.get(rootDir).toAbsolutePath().resolve(value).toString();
+    Path real = ManagedFileAccess.realPath(path);
+    return real != null && isInside(repoRoot, path) ? real.toString() : null;
+  }
+
+  /**
+   * Whether path is inside root, where they really are: symbolic links are followed (as far as the path exists - the
+   * rest of it is created later, as folders), since a repository can contain a link to anywhere. The publisher reads
+   * the IG's source folders, and writes to (and clears) temp and output, so none of them can be somewhere else
+   */
+  static boolean isInside(String root, String path) {
+    return PublisherUtils.isInside(root, path);
+  }
+
+  /**
+   * The build's own file access - everything that goes through ManagedFileAccess, which core uses throughout - is
+   * limited to the IG's folder, the temp folder, ~/.fhir (packages, fhir-settings.json, the tx cache), and what the
+   * person running the publisher chose: the package cache, -packages, the source and destination folders, and the
+   * fhir-settings.json file itself. Where the user has allowed links out of the IG's folder (-allow-external-links, see
+   * checkNoLinksOut, which runs first), what they link to is added, and nothing else. Template scripts, sushi and Jekyll
+   * run outside this. Not in web server or publication mode, which work on other folders
+   */
+  private void confineFileAccess(String root, List<String> linksOut) throws IOException {
+    List<String> paths = confinedPaths(settings.getMode(), root, linksOut, pf.pcm == null ? null : pf.pcm.getFolder(), settings.getPackageCacheFolder(),
+        settings.getPackagesFolder(), settings.getSourceDir(), settings.getDestDir(), FhirSettings.getFilePath());
+    ManagedFileAccess.setAllowedPaths(paths);
+    if (paths != null) {
+      log("File access limited to the folders: "+String.join(", ", ManagedFileAccess.getAllowedPaths()));
+    }
+  }
+
+  /**
+   * Template folders that ig.ini nominates (local builds only - see TemplateManager.loadTemplateOverrides) are folders
+   * the person running the publisher chose, like -packages: when file access is limited (see confineFileAccess, which
+   * runs before ig.ini is read), they're added to the folders the build can use, or the template can't be loaded
+   */
+  private void allowTemplateOverrideFolders() throws IOException {
+    if (!ManagedFileAccess.isLimitedToAllowedPaths()) {
+      return;
+    }
+    List<String> folders = pf.templateManager.getTemplateOverrideFolders(settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD);
+    if (folders.isEmpty()) {
+      return;
+    }
+    ManagedFileAccess.addAllowedPaths(folders);
+    log("File access also allowed to the template folders in ig.ini: "+String.join(", ", folders));
+  }
+
+  /**
+   * The folders (and files) the build's file access is limited to, or null for no limit (web server and publication
+   * mode). root is the IG's folder (focusDir - the folder, even when -ig names the ini file); linksOut are the links out
+   * of it the user has allowed; chosen are what the person running the publisher chose (any may be null)
+   */
+  static List<String> confinedPaths(PublisherUtils.IGBuildMode mode, String root, List<String> linksOut, String... chosen) throws IOException {
+    if (mode == PublisherUtils.IGBuildMode.WEBSERVER || mode == PublisherUtils.IGBuildMode.PUBLICATION) {
+      return null;
+    }
+    List<String> paths = allowedFileAccessPaths(root, chosen);
+    paths.addAll(linkTargets(root, linksOut));
+    return paths;
+  }
+
+  /** where the links (relative to root) really lead, for those that lead somewhere */
+  static List<String> linkTargets(String root, List<String> links) {
+    List<String> res = new ArrayList<>();
+    for (String link : links) {
+      try {
+        res.add(java.nio.file.Paths.get(root).resolve(link).toRealPath().toString());
+      } catch (IOException e) {
+        // it leads nowhere
+      }
+    }
+    return res;
+  }
+
+  /** the IG's folder, the temp folder, ~/.fhir, and any of the others that are set */
+  static List<String> allowedFileAccessPaths(String root, String... others) throws IOException {
+    List<String> paths = new ArrayList<>();
+    paths.add(root);
+    paths.add(Utilities.path("[tmp]"));
+    paths.add(System.getProperty("java.io.tmpdir"));
+    paths.add(Utilities.path(System.getProperty("user.home"), ".fhir"));
+    for (String s : others) {
+      if (!Utilities.noString(s)) {
+        paths.add(s);
+      }
+    }
+    return paths;
+  }
+
+  /**
+   * Symbolic links that lead out of the IG's folder (or nowhere): whatever they link to would be read as IG content and
+   * published (a page linked to /proc/self/environ), or emptied when the publisher clears a folder (temp, template), or
+   * written into. Refused on the ci-build; locally, only if the user allows them (see ExternalLinkPermission). Checked
+   * before anything in the IG's folder is read, cleared or written
+   */
+  private List<String> checkNoLinksOut(String root) throws IOException {
+    // linksOut finds nothing in something that isn't a folder, so this would pass whatever the IG has in it
+    if (!ManagedFileAccess.file(root).isDirectory()) {
+      throw new FHIRException("The IG's folder "+root+" doesn't exist, or isn't a folder");
+    }
+    List<String> links = PublisherUtils.linksOut(root);
+    ExternalLinkPermission.check(links, root, settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD,
+        settings.isAllowExternalLinks(), FhirSettings.getFilePath(), msg -> {
+          log("Warning: "+msg);
+          pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.SECURITY, "ImplementationGuide", msg, ValidationMessage.IssueSeverity.WARNING));
+        });
+    return links;
+  }
+
+  /**
+   * Scripts and programs committed to the IG's repository (see CommittedScriptPermission): those in the root folder
+   * stop the ci-build. Locally, for now, those in the root folder that the user hasn't accepted are an error in qa.html
+   * (saying the local build will stop in a future version); those in sub-folders, or accepted, are a warning.
+   *
+   * Not checked in a publication run (the -publish build, or a build marked -publish-process, such as the draft
+   * build): the publication process never runs the IG's scripts, and by then it's too late for the editors to act on
+   * the message
+   */
+  private void checkNoCommittedScripts(String root) throws IOException {
+    if (settings.isPublishing() || settings.isPublicationProcess()) {
+      log("Committed scripts and programs are not checked in a publication run");
+      return;
+    }
+    log("Checking the IG's repository for scripts and programs");
+    List<String> scripts = CommittedScriptPermission.findScripts(root, msg -> {
+      log("Warning: "+msg);
+      pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.INFORMATIONAL, "ImplementationGuide", msg, ValidationMessage.IssueSeverity.WARNING));
+    });
+    CommittedScriptPermission.check(scripts, root,settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD,
+        settings.isAllowCommittedScripts(), FhirSettings.getFilePath(), msg -> {
+          log("Warning: "+msg);
+          pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.SECURITY, "ImplementationGuide", msg, ValidationMessage.IssueSeverity.WARNING));
+        }, msg -> {
+          log("Error: "+msg);
+          pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.SECURITY, "ImplementationGuide", msg, ValidationMessage.IssueSeverity.ERROR));
+        });
+  }
+
+  private void checkInsideRoot(String dir, String what) throws IOException {
+    String d = dir.endsWith("*") ? dir.substring(0, dir.length() - 1) : dir;
+    if (!isInside(pf.rootDir, d)) {
+      throw new IOException("The "+what+" folder "+dir+" must be inside the IG's folder ("+pf.rootDir+"), and it, or a folder on its path, is outside it or a link to somewhere else");
+    }
+  }
+
+  private void checkFoldersInsideRoot() throws IOException {
+    // a program that runs the publisher as a web server sets temp and output itself (setTempDir, setOutputDir)
+    if (settings.getMode() != PublisherUtils.IGBuildMode.WEBSERVER) {
+      checkInsideRoot(pf.tempDir, "temp");
+      checkInsideRoot(pf.outputDir, "output");
+    }
+    if (pf.qaDir != null) {
+      checkInsideRoot(pf.qaDir, "qa");
+    }
+    for (String s : pf.resourceDirs) {
+      checkInsideRoot(s, "resource");
+    }
+    for (String s : pf.resourceFactoryDirs) {
+      checkInsideRoot(s, "factory");
+    }
+    for (String s : pf.pagesDirs) {
+      checkInsideRoot(s, "pages");
+    }
+    for (String s : pf.testDirs) {
+      checkInsideRoot(s, "test");
+    }
+    for (String s : pf.dataDirs) {
+      checkInsideRoot(s, "data");
+    }
+    for (String s : pf.otherDirs) {
+      checkInsideRoot(s, "other");
+    }
+    for (String s : pf.imageSourceDirs) {
+      checkInsideRoot(s, "image-source");
+    }
+  }
+
   private NpmPackage resolveDependency(String canonical, String packageId, String igver) throws Exception {
     PackageList pl;
     logDebugMessage(LogCategory.INIT, "Fetch Package history from "+Utilities.pathURL(canonical, "package-list.json"));
@@ -2164,11 +2509,36 @@ public class PublisherIGLoader extends PublisherBase {
       throw new Exception("Canonical mismatch fetching package list for "+canonical+"#"+igver+", package-list.json says "+pl.canonical());
     for (PackageList.PackageListEntry e : pl.versions()) {
       if (igver.equals(e.version())) {
-        InputStream src = fetchFromSource(pl.pid()+"-"+igver, Utilities.pathURL(e.path(), "package.tgz"));
-        return pf.pcm.addPackageToCache(pl.pid(), igver, src, Utilities.pathURL(e.path(), "package.tgz"));
+        String source = Utilities.pathURL(e.path(), "package.tgz");
+        byte[] tgz;
+        try (InputStream src = fetchFromSource(pl.pid()+"-"+igver, source)) {
+          tgz = PublisherUtils.readLimited(src, MAX_DEPENDENCY_DOWNLOAD, "The package "+pl.pid()+"#"+igver+" from "+source);
+        }
+        // read once to check it, and then again by the cache (which has no way to check it first)
+        checkDependencyIsNotATemplate(pl.pid(), igver, tgz, source);
+        return pf.pcm.addPackageToCache(pl.pid(), igver, new ByteArrayInputStream(tgz), source);
       }
     }
     return null;
+  }
+
+  /**
+   * A dependency found through its canonical (not on a package server) is put in the package cache under the id its
+   * package-list.json gives, which other builds that share the cache then use. A dependency is never a template, so
+   * nothing that is a template, or has the id of a trusted template - as package-list.json says, or as its own
+   * package.json says - is put there: a later build would run it as that template
+   */
+  static void checkDependencyIsNotATemplate(String pid, String version, byte[] tgz, String source) throws IOException {
+    if (TrustedTemplates.isTrusted(pid)) {
+      throw new FHIRException("The dependency "+pid+"#"+version+" from "+source+" claims the id of a trusted template: a dependency can't be a template");
+    }
+    NpmPackage npm = NpmPackage.fromPackage(new ByteArrayInputStream(tgz), source);
+    if (TrustedTemplates.isTrusted(npm.name())) {
+      throw new FHIRException("The dependency "+pid+"#"+version+" from "+source+" is the trusted template "+npm.name()+": a dependency can't be a template");
+    }
+    if (npm.isType(PackageGenerator.PackageType.IG_TEMPLATE)) {
+      throw new FHIRException("The dependency "+pid+"#"+version+" from "+source+" is a template ("+npm.name()+"): a dependency can't be a template");
+    }
   }
 
 
@@ -2200,6 +2570,12 @@ public class PublisherIGLoader extends PublisherBase {
 
     String code = s.substring(0, s.indexOf("="));
     String id =  s.substring(s.indexOf("=")+1);
+    if (id == null) {
+      throw new FHIRException("Invalid related IG '"+s+"': no package id");
+    }
+    if (id.contains("#")) {
+      throw new FHIRException("Invalid related IG '"+s+"': Package Id can't contain a version");
+    }
 
     NpmPackage npm;
     try {
@@ -2288,11 +2664,21 @@ public class PublisherIGLoader extends PublisherBase {
     return map;
   }
 
+  /** the largest dependency package that will be downloaded from where the IG says it is (bytes) */
+  public static final long MAX_DEPENDENCY_DOWNLOAD = 1024L * 1024 * 1024;
+
+  /**
+   * Through ManagedWebAccess, like every other fetch of a URL an IG chooses: the package-list.json that names this
+   * package is the IG's to write, so it can name any URL, and only public https servers are reached (SSRF protection)
+   */
   private InputStream fetchFromSource(String id, String source) throws IOException {
     logDebugMessage(LogCategory.INIT, "Fetch "+id+" package from "+source);
-    URL url = URI.create(source+"?nocache=" + System.currentTimeMillis()).toURL();
-    URLConnection c = url.openConnection();
-    return c.getInputStream();
+    HTTPResult res = ManagedWebAccess.get(Arrays.asList("web"), source+"?nocache=" + System.currentTimeMillis());
+    res.checkThrowException();
+    if (res.getContent() == null) {
+      throw new IOException("No content fetching "+source);
+    }
+    return new ByteArrayInputStream(res.getContent());
   }
 
 
@@ -2303,7 +2689,7 @@ public class PublisherIGLoader extends PublisherBase {
     // if it's already published, we use that location
     // if it's to be published, we find #current, extract that publication request, and use that path (check version)
     // otherwise, bang
-    JsonObject pr = org.hl7.fhir.utilities.json.parser.JsonParser.parseObject(new File(Utilities.path(FileUtilities.getDirectoryForFile(settings.getConfigFile()), "publication-request.json")));
+    JsonObject pr = org.hl7.fhir.utilities.json.parser.JsonParser.parseObject(ManagedFileAccess.file(Utilities.path(FileUtilities.getDirectoryForFile(settings.getConfigFile()), "publication-request.json")));
     String rigV = pr.forceObject("related").asString(code);
     if (rigV == null) {
       throw new FHIRException("No specified Publication version for relatedIG "+code);
@@ -2453,12 +2839,14 @@ public class PublisherIGLoader extends PublisherBase {
     loadTranslationSupplements(igf);
 
     checkCustomResourceExamples();
-    pf.context.getCutils().setMasterSourceNames(pf.specMaps.get(0).getTargets());
+    for (SpecMapManager map : this.pf.specMaps) {
+      pf.context.getCutils().getTargetPageSets().add(map.asTargetPageSet());
+    }
     pf.context.getCutils().setLocalFileNames(pageTargets());
 
     loadConformance1(true);
     for (String s : pf.resourceFactoryDirs) {
-      FileUtilities.clearDirectory(s);
+      PublisherUtils.clearFolder(s);
     }
     if (!pf.testDataFactories.isEmpty()) {
       processFactories(pf.testDataFactories);
@@ -2693,6 +3081,7 @@ public class PublisherIGLoader extends PublisherBase {
 
     pf.rc = new RenderingContext(pf.context, pf.rendererFactory, pf.markdownEngine, ValidationOptions.defaults(), checkAppendSlash(pf.specPath), "", locale, RenderingContext.ResourceRendererMode.TECHNICAL, RenderingContext.GenerationRules.IG_PUBLISHER);
     pf.rc.setTemplateProvider(pf.templateProvider);
+    pf.rc.getMappingSpaces().putAll(pf.mappingSpaces);
     pf.rc.setServices(pf.validator.getExternalHostServices());
     pf.rc.setDestDir(Utilities.path(pf.tempDir));
     pf.rc.setProfileUtilities(new ProfileUtilities(pf.context, new ArrayList<ValidationMessage>(), pf.igpkp));
@@ -2710,6 +3099,9 @@ public class PublisherIGLoader extends PublisherBase {
     pf.rc.setShowSummaryTable(false);
     pf.rc.setInferResourceConformance(pf.inferResourceConformance);
     pf.rc.setWcagConformant(pf.isWcagConformant());
+    for (SpecMapManager map : this.pf.specMaps) {
+      pf.rc.getProfileUtilities().getTargetPageSets().add(map.asTargetPageSet());
+    }
     // resources aren't structurally changed once they are loaded, so analysis done while rendering them can be kept
     pf.rc.setCacheResourceAnalysis(true);
     for (FetchedFile f : pf.fileList) {
@@ -2815,7 +3207,7 @@ public class PublisherIGLoader extends PublisherBase {
               }
               if (rg.hasDescription()) {
                 String desc = rg.getDescription();
-                String descNew = ProfileUtilities.processRelativeUrls(desc, "", this.pf.igpkp.specPath(), this.pf.context.getResourceNames(), this.pf.specMaps.get(0).getTargets(), pageTargets(), false);
+                String descNew = pf.rc.getProfileUtilities().processRelativeUrls(desc, "", this.pf.igpkp.specPath(), this.pf.context.getResourceNames(), pageTargets(), false);
                 if (!desc.equals(descNew)) {
                   rg.setDescription(descNew);
                   //                System.out.println("change\r\n"+desc+"\r\nto\r\n"+descNew);
@@ -2975,7 +3367,7 @@ public class PublisherIGLoader extends PublisherBase {
     String base = fhirType+"-"+id;
     String tbase = fhirType+"-$all";
     for (String dir : pf.translationSources) {
-      File df = new File(Utilities.path(pf.rootDir, dir));
+      File df = ManagedFileAccess.file(Utilities.path(pf.rootDir, dir));
       if (df.exists()) {
         // sorted, so that translations come in the same order on every machine: File.list() makes no promise
         // about the order, and the translation extensions are made in the order the units are found
@@ -3004,11 +3396,11 @@ public class PublisherIGLoader extends PublisherBase {
               if (res == null) {
                 res = new ArrayList<>();
               }
-              File f = new File(Utilities.path(this.pf.rootDir, dir, fn));
+              File f = ManagedFileAccess.file(Utilities.path(this.pf.rootDir, dir, fn));
               this.pf.usedLangFiles.add(f.getAbsolutePath());
               if (!Utilities.noString(FileUtilities.fileToString(f).trim())) {
                 try {
-                  FileInputStream s = new FileInputStream(f);
+                  FileInputStream s = ManagedFileAccess.inStream(f);
                   try {
                     res.addAll(lp.loadSource(s));
                   } finally {
@@ -3504,28 +3896,9 @@ public class PublisherIGLoader extends PublisherBase {
 
 
   private void loadMappingSpaces(byte[] source) throws Exception {
-    ByteArrayInputStream is = null;
-    try {
-      DocumentBuilderFactory factory = XMLUtil.newXXEProtectedDocumentBuilderFactory();
-      factory.setNamespaceAware(true);
-      DocumentBuilder builder = factory.newDocumentBuilder();
-      is = new ByteArrayInputStream(source);
-      Document doc = builder.parse(is);
-      org.w3c.dom.Element e = XMLUtil.getFirstChild(doc.getDocumentElement());
-      while (e != null) {
-        MappingSpace m = new MappingSpace(XMLUtil.getNamedChild(e, "columnName").getTextContent(), XMLUtil.getNamedChild(e, "title").getTextContent(),
-                XMLUtil.getNamedChild(e, "id").getTextContent(), Integer.parseInt(XMLUtil.getNamedChild(e, "sort").getTextContent()), true, false, false, XMLUtil.getNamedChild(e, "link") != null ? XMLUtil.getNamedChild(e, "link").getTextContent(): XMLUtil.getNamedChild(e, "url").getTextContent());
-        pf.mappingSpaces.put(XMLUtil.getNamedChild(e, "url").getTextContent(), m);
-        org.w3c.dom.Element p = XMLUtil.getNamedChild(e, "preamble");
-        if (p != null) {
-          m.setPreamble(new XhtmlParser().parseHtmlNode(p).setName("div"));
-        }
-        e = XMLUtil.getNextSibling(e);
-      }
-    } catch (Exception e) {
-      throw new Exception("Error processing mappingSpaces.details: "+e.getMessage(), e);
-    }
+    pf.mappingSpaces.putAll(MappingSpace.loadMappingSpaces(source));
   }
+
 
   public ImplementationGuide.SPDXLicense licenseAsEnum() throws Exception {
     return ImplementationGuide.SPDXLicense.fromCode(license());
@@ -3647,8 +4020,8 @@ public class PublisherIGLoader extends PublisherBase {
     for (ImplementationGuide.ImplementationGuideDefinitionResourceComponent res : pf.publishedIg.getDefinition().getResourceList()) {
       if (res.getReference().getReference().startsWith("Binary/")) {
         String id = res.getReference().getReference().substring(res.getReference().getReference().indexOf("/")+1);
-        File of = new File(Utilities.path(FileUtilities.getDirectoryForFile(this.getConfigFile()), "fsh-generated", "resources", "Binary-"+id+".json"));
-        File nf = new File(Utilities.path(FileUtilities.getDirectoryForFile(this.getConfigFile()), "fsh-generated", "resources", def.getType()+"-"+id+".json"));
+        File of = ManagedFileAccess.file(Utilities.path(FileUtilities.getDirectoryForFile(this.getConfigFile()), "fsh-generated", "resources", "Binary-"+id+".json"));
+        File nf = ManagedFileAccess.file(Utilities.path(FileUtilities.getDirectoryForFile(this.getConfigFile()), "fsh-generated", "resources", def.getType()+"-"+id+".json"));
 
         boolean read = false;
         boolean matches = res.getProfileList().size() == 1 && (def.getUrl().equals(res.getProfileList().get(0).primitiveValue()));
@@ -3681,16 +4054,25 @@ public class PublisherIGLoader extends PublisherBase {
   }
 
 
+  /**
+   * The folder a file was found in, as the IG states it (often relative to the IG's folder), for messages. Worked out
+   * from the text: it isn't a file the publisher opens, and a relative path resolves against the current folder, which
+   * the publisher's own file access doesn't allow unless it's in the IG
+   */
+  private static String statedFolder(FetchedFile ff) {
+    return new File(ff.getStatedPath()).getParent();
+  }
+
   private void loadResources(FetchedFile igf) throws Exception { // igf is not currently used, but it was about relative references?
     List<FetchedFile> resources = pf.fetcher.scan(settings.getSourceDir(), pf.context, pf.igpkp.isAutoPath(), makeExemptions());
     for (FetchedFile ff : resources) {
       ff.start("loadResources");
       if (ff.getContentType().equals("adl")) {
-        loadArchetype(ff, "scan folder "+FileUtilities.getDirectoryForFile(ff.getStatedPath()));
+        loadArchetype(ff, "scan folder "+statedFolder(ff));
       } else {
         try {
           if (!ff.matches(igf) && !isBundle(ff)) {
-            loadResource(ff, "scan folder "+FileUtilities.getDirectoryForFile(ff.getStatedPath()));
+            loadResource(ff, "scan folder "+statedFolder(ff));
           }
         } finally {
           ff.finish("loadResources");
@@ -3708,16 +4090,22 @@ public class PublisherIGLoader extends PublisherBase {
     return result;
   }
 
+  /**
+   * The search parameter bundle that goes with an additional resource definition (s, as the IG states it - relative to
+   * the IG's folder), worked out from the text: it isn't opened here, and a relative path would be checked against the
+   * current folder, which the publisher's own file access doesn't allow unless it's in the IG (see statedFolder)
+   */
   private String getSearchParamsFileName(String s) throws IOException {
-    File f = ManagedFileAccess.file(s);
+    File f = new File(s);
     String fn = f.getName().replace("StructureDefinition-", "").replace(".xml", "");
     fn = "bundle-"+fn+"-search-params.xml";
     fn = Utilities.path(f.getParent(), fn);
     return fn;
   }
 
+  /** the resource name from an additional resource definition's file name - text only, see getSearchParamsFileName */
   private String getSearchParamsResourceName(String s) throws IOException {
-    File f = ManagedFileAccess.file(s);
+    File f = new File(s);
     String fn = f.getName().replace("StructureDefinition-", "").replace(".xml", "");
     return fn;
   }
@@ -3786,6 +4174,29 @@ public class PublisherIGLoader extends PublisherBase {
     pf.loadedIds.put(tid, source+" ("+cause+")");
   }
 
+
+  /**
+   * IG spreadsheets (the igpublisher-spreadsheet extension) are no longer supported: the IG stops, saying what to do
+   * instead. The code that loads them is still here, behind this switch
+   */
+  static final boolean SPREADSHEETS_SUPPORTED = false;
+
+  /** a name that starts with '!' is a spreadsheet that has been switched off, and was always ignored */
+  static void checkNoSpreadsheets(List<String> spreadsheets) {
+    if (SPREADSHEETS_SUPPORTED) {
+      return;
+    }
+    List<String> used = new ArrayList<>();
+    for (String s : spreadsheets) {
+      if (s != null && !s.startsWith("!")) {
+        used.add(s);
+      }
+    }
+    if (!used.isEmpty()) {
+      throw new FHIRException("IG spreadsheets are no longer supported, but this IG uses "+(used.size() == 1 ? "one" : used.size())+" (the igpublisher-spreadsheet extension on the ImplementationGuide): "+String.join(", ", used)+". "
+          + "Replace each with the resources it defines: they are in the output of the IG's last build with an earlier version of the IG Publisher (output/*.json), and can be copied into input/resources (or written as FSH). Then remove the extension");
+    }
+  }
 
   private void loadSpreadsheets(FetchedFile igf) throws Exception {
     Set<String> knownValueSetIds = new HashSet<>();
@@ -4033,7 +4444,7 @@ public class PublisherIGLoader extends PublisherBase {
 
   private void loadTranslationSupplements(FetchedFile igf) throws Exception {
     for (String p : pf.translationSources) {
-      File dir = new File(Utilities.path(pf.rootDir, p));
+      File dir = ManagedFileAccess.file(Utilities.path(pf.rootDir, p));
       FileUtilities.createDirectory(dir.getAbsolutePath());
       for (File f : dir.listFiles()) {
         if (!this.pf.usedLangFiles.contains(f.getAbsolutePath())) {
@@ -4042,7 +4453,7 @@ public class PublisherIGLoader extends PublisherBase {
         }
       }
       for (String s : Utilities.stringSet("po", "json", "xliff")) {
-        File fdir = new File(Utilities.path(pf.rootDir, p));
+        File fdir = ManagedFileAccess.file(Utilities.path(pf.rootDir, p));
         if (fdir.exists()) {
           for (File f : fdir.listFiles()) {
             if (!this.pf.usedLangFiles.contains(f.getAbsolutePath())) {
@@ -4281,7 +4692,7 @@ public class PublisherIGLoader extends PublisherBase {
 
   private List<LanguageFileProducer.TranslationUnit> loadTranslations(File f, String ext) throws FileNotFoundException, IOException, ParserConfigurationException, SAXException {
     try {
-      try (FileInputStream in = new FileInputStream(f)) {
+      try (FileInputStream in = ManagedFileAccess.inStream(f)) {
         switch (ext) {
           case "po": return new PoGetTextProducer().loadSource(in);
           case "xliff": return new XLIFFProducer().loadSource(in);
@@ -4372,7 +4783,49 @@ public class PublisherIGLoader extends PublisherBase {
     return changed;
   }
 
+  /**
+   * The languages of a multi-language IG (i18n-default-lang, i18n-lang) name folders in the output, and the language
+   * redirect pages send the browser to them (lang-redirects.js): so a language is only a language, and optionally a
+   * region - 'en', 'fr-CA', 'es-419' - and nothing else
+   */
+  private String checkTranslationLang(String param, String value) {
+    if (!isLanguageAndRegion(value)) {
+      throw new FHIRException("The IG parameter "+param+" is '"+value+"', which isn't a language, or a language and region (such as 'en', 'fr-CA' or 'es-419')");
+    }
+    return value;
+  }
+
+  /** 2 or 3 letters, then optionally '-' and a region: 2 letters or 3 digits */
+  static boolean isLanguageAndRegion(String value) {
+    if (value == null) {
+      return false;
+    }
+    int dash = value.indexOf('-');
+    String lang = dash < 0 ? value : value.substring(0, dash);
+    if (lang.length() < 2 || lang.length() > 3 || !allAscii(lang, true)) {
+      return false;
+    }
+    if (dash < 0) {
+      return true;
+    }
+    String region = value.substring(dash + 1);
+    return (region.length() == 2 && allAscii(region, true)) || (region.length() == 3 && allAscii(region, false));
+  }
+
+  private static boolean allAscii(String s, boolean letters) {
+    for (char c : s.toCharArray()) {
+      boolean ok = letters ? (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') : c >= '0' && c <= '9';
+      if (!ok) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   private boolean loadPage(FetchedFile file) {
+    if (isIgnoredJekyllConfig(file)) {
+      return false;
+    }
     if (pf.resourceFileNames.contains(file.getPath())) {
       // the file has already been loaded as a resource, because this folder is both a path-resource folder and a
       // path-pages folder. If we loaded it as a page as well, it would be in pf.fileList twice, and the page copy
@@ -4386,7 +4839,9 @@ public class PublisherIGLoader extends PublisherBase {
       // the file is in a folder that is both a template pre-process folder and a path-pages folder, so it's copied
       // to the temp directory twice: once under _includes (so it can be the target of a jekyll include) and once in
       // the root (so jekyll renders it as a page). Rather than loading the file a second time, which would put it in
-      // pf.fileList twice, we register the page copy as an additional output on the file we already have
+      // pf.fileList twice, we register the page copy as an additional output on the file we already have. The root copy
+      // is unprocessed source (for markdown, the author's .md lands in the output as is), so
+      // checkPagePreProcessDirOverlap() warns the user about the underlying configuration
       pre.addOutput(file.getRelativePath(), FetchedFile.PROCESS_NONE, null);
       pf.altMap.put("page/"+file.getPath(), pre);
       return false;
@@ -4423,6 +4878,28 @@ public class PublisherIGLoader extends PublisherBase {
     }
   }
 
+  /**
+   * A folder that is both a template pre-process folder (input/pagecontent, input/pages, input/intro-notes etc, which the
+   * template sends to _includes) and a path-pages folder has its files copied to the output a second time, unprocessed
+   * (see loadPage()). For a markdown page that publishes the author's source - liquid, comments and all - next to the
+   * page generated from it, and the html inspector reports it. The pre-process folders are already handled by the
+   * template, so the path-pages entry is a mistake
+   */
+  private void checkPagePreProcessDirOverlap() {
+    for (String p : pf.pagesDirs) {
+      for (String pp : pf.prePagesDirs) {
+        if (p.equals(pp) || p.startsWith(pp + File.separator) || pp.startsWith(p + File.separator)) {
+          String msg = "The folder "+relativeDir(p)+" is a page folder (path-pages), and "+relativeDir(pp)+" is processed by the template already. "+
+             "The files in it will also be copied to the output unprocessed (e.g. a page's source markdown, as a .md file next to the generated page). "+
+             "Remove the path-pages parameter for "+relativeDir(p);
+          log(msg);
+          pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.BUSINESSRULE,
+              "ImplementationGuide.definition.parameter", msg, ValidationMessage.IssueSeverity.WARNING).setMessageId("IG_PAGES_PRE_PROCESS_OVERLAP"));
+        }
+      }
+    }
+  }
+
   private String relativeDir(String dir) {
     if (pf.rootDir != null && dir.length() > pf.rootDir.length() && dir.startsWith(pf.rootDir)) {
       return dir.substring(pf.rootDir.length()+1);
@@ -4439,7 +4916,7 @@ public class PublisherIGLoader extends PublisherBase {
         ff.start("loadResources");
         try {
           if (!ff.matches(igf) && !isBundle(ff)) {
-            loadResource(ff, "scan folder "+FileUtilities.getDirectoryForFile(ff.getStatedPath()));
+            loadResource(ff, "scan folder "+statedFolder(ff));
           }
         } finally {
           ff.finish("loadResources");
@@ -4903,9 +5380,6 @@ public class PublisherIGLoader extends PublisherBase {
         if (replaceLiquidTags(bc)) {
           altered = true;
         }
-        if (bc.fhirType().equals("CodeSystem")) {
-          this.pf.context.clearTSCache(bc.getUrl());
-        }
         CommaSeparatedStringBuilder b = new CommaSeparatedStringBuilder();
         if (this.pf.businessVersion != null) {
           altered = true;
@@ -4959,7 +5433,7 @@ public class PublisherIGLoader extends PublisherBase {
           altered = true;
           b.append("copyright="+ this.pf.copyright);
           bc.setCopyrightElement(this.pf.copyright);
-        } else if (!bc.hasCopyright() && this.pf.defaultCopyright != null) {
+        } else if (!bc.hasCopyright() && this.pf.defaultCopyright != null && bc.supportsCopyright()) {
           altered = true;
           b.append("copyright="+ this.pf.defaultCopyright);
           bc.setCopyrightElement(this.pf.defaultCopyright);
@@ -4969,12 +5443,13 @@ public class PublisherIGLoader extends PublisherBase {
           altered = true;
           b.append("copyright="+bc.getCopyright());
         }
-        if (this.pf.jurisdictions != null && !this.pf.jurisdictions.isEmpty()) {
+        // some canonical resources (e.g. Group, CompartmentDefinition) have no jurisdiction or identifier: Max is 0 for those, and adding one throws
+        if (bc.getJurisdictionMax() != 0 && this.pf.jurisdictions != null && !this.pf.jurisdictions.isEmpty()) {
           altered = true;
           b.append("jurisdiction");
           bc.getJurisdictionList().clear();
           bc.getJurisdictionList().addAll(this.pf.jurisdictions);
-        } else if (!bc.hasJurisdiction() && this.pf.defaultJurisdictions != null && !this.pf.defaultJurisdictions.isEmpty()) {
+        } else if (bc.getJurisdictionMax() != 0 && !bc.hasJurisdiction() && this.pf.defaultJurisdictions != null && !this.pf.defaultJurisdictions.isEmpty()) {
           altered = true;
           b.append("jurisdiction");
           bc.getJurisdictionList().addAll(this.pf.defaultJurisdictions);
@@ -5012,7 +5487,7 @@ public class PublisherIGLoader extends PublisherBase {
         if (new AdjunctFileLoader(this.pf.binaryPaths, this.pf.cql, isDebugLogging()).replaceAttachments2(f, r)) {
           altered = true;
         }
-        if (this.pf.oidRoot != null && !hasOid(bc.getIdentifierList())) {
+        if (this.pf.oidRoot != null && bc.getIdentifierMax() != 0 && !hasOid(bc.getIdentifierList())) {
           String oid = getOid(r.fhirType(), bc.getIdBase());
           bc.getIdentifierList().add(new Identifier().setSystem("urn:ietf:rfc:3986").setValue("urn:oid:"+oid));
           altered = true;
@@ -5198,11 +5673,11 @@ public class PublisherIGLoader extends PublisherBase {
     LiquidEngine liquid = new LiquidEngine(pf.context, pf.validator.getExternalHostServices());
     for (String f : factories) {
       String rootFolder = FileUtilities.getDirectoryForFile(this.settings.getConfigFile());
-      File path = new File(Utilities.path(rootFolder, f));
+      File path = ManagedFileAccess.file(Utilities.path(rootFolder, f));
       if (!path.exists()) {
         throw new FHIRException("factory source '"+f+"' not found");
       }
-      File log = new File(Utilities.path(FileUtilities.getDirectoryForFile(path.getAbsolutePath()), "log"));
+      File log = ManagedFileAccess.file(Utilities.path(FileUtilities.getDirectoryForFile(path.getAbsolutePath()), "log"));
       if (!log.exists()) {
         FileUtilities.createDirectory(log.getAbsolutePath());
       }

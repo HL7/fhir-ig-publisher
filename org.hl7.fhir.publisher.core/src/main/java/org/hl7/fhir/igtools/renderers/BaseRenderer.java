@@ -156,6 +156,9 @@ public class BaseRenderer implements IMarkdownProcessor {
           if (pair != null) {
             text = left+"["+pair.getName()+"]("+pair.getValue()+")"+right;
           } else {
+            if (gen.getProblemListener() != null) {
+              gen.getProblemListener().unresolvedMarkdownLink(linkText);
+            }
             text = left + "`" + display + "`" + right;
           }
         }
@@ -176,7 +179,7 @@ public class BaseRenderer implements IMarkdownProcessor {
         i--;
       }
     }
-    text = ProfileUtilities.processRelativeUrls(text, "", corePath, context.getResourceNames(), specmaps.get(0).listTargets(), allTargets, false);
+    text = gen.getProfileUtilities().processRelativeUrls(text, "", corePath, context.getResourceNames(), allTargets, false);
     // 3. markdown
     return text;
   }

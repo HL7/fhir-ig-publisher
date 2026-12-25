@@ -132,10 +132,10 @@ class RapidoTxFailuresTest {
   void theClientIsUsedAsBefore() throws Exception {
     ValueSet vs = new ValueSet();
     when(server.expandValueset(any(), any())).thenReturn(vs);
-    when(server.setRetryCount(anyInt())).thenReturn(server);
+    when(server.setTimeoutFactor(anyInt())).thenReturn(server);
     assertSame(vs, client.expandValueset(new ValueSet(), null));
     // a setter that returns the client returns the counting one
-    assertSame(client, client.setRetryCount(3));
+    assertSame(client, client.setTimeoutFactor(3));
     RapidoTracker next = buildAndNext(() -> { });
     assertFalse(next.isCompleteBuild(), next.getReason());
   }

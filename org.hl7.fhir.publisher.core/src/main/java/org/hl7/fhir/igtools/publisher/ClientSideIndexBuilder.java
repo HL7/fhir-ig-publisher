@@ -28,6 +28,7 @@ import org.hl7.fhir.utilities.FileUtilities;
 import org.hl7.fhir.utilities.Utilities;
 import org.hl7.fhir.utilities.json.model.JsonArray;
 import org.hl7.fhir.utilities.json.model.JsonObject;
+import org.hl7.fhir.utilities.filesystem.ManagedFileAccess;
 
 /**
  * Builds a compact JSON search index for client-side searching.
@@ -125,7 +126,7 @@ public class ClientSideIndexBuilder {
   }
 
   private void processResources() throws IOException {
-    try (Stream<Path> paths = Files.walk(Path.of(resourceFolder))) {
+    try (Stream<Path> paths = Files.walk(ManagedFileAccess.file(resourceFolder).toPath())) {
       paths.filter(Files::isRegularFile)
               .filter(p -> p.toString().endsWith(".json"))
               .forEach(this::processResourceFile);
@@ -155,7 +156,8 @@ public class ClientSideIndexBuilder {
     if (dataset.length() > 2) {
       dataset.append(",");
     }
-    dataset.append("\""+resource.getIdBase()+"\": ");
+    // escaped: the id comes from the IG's file, not validated, and this ends up in a script (-data.js)
+    dataset.append("\""+Utilities.escapeJson(resource.getIdBase())+"\": ");
     dataset.append(json);
   }
 
@@ -432,6 +434,7 @@ public class ClientSideIndexBuilder {
     FileUtilities.stringToFile(json, filename+"-index.json");
     String js = "const INDEX = "+json+";";
     FileUtilities.stringToFile(js, filename+"-index.js");
+    TrustedScripts.addContent(js); // the publisher's own: the data is json
 
     // now the data
     dataset.append("}");
@@ -439,6 +442,7 @@ public class ClientSideIndexBuilder {
     FileUtilities.stringToFile(json, filename+"-data.json");
     js = "const DATA_SET = "+json+";";
     FileUtilities.stringToFile(js, filename+"-data.js");
+    TrustedScripts.addContent(js);
   }
 
   private long calculateOutputSize(JsonObject index) {

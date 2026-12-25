@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.hl7.fhir.igtools.publisher.HTMLInspector.ExternalReference;
+import org.hl7.fhir.igtools.publisher.PublisherGenerator;
 import org.hl7.fhir.services.context.IWorkerContext;
 import org.hl7.fhir.utilities.Utilities;
 import org.hl7.fhir.utilities.xhtml.NodeType;
@@ -46,6 +47,10 @@ public class IPViewRenderer {
     XhtmlNode head = html.addTag("head");
     head.addTag("title").tx("IP Review");
     head.link("stylesheet", "fhir.css");
+    // the copyright fragment's Show Usage / Show more buttons have no inline handlers: fhir-publisher-scripts.js does what they do
+    XhtmlNode script = head.addTag("script");
+    script.setAttribute("type", "text/javascript");
+    script.setAttribute("src", PublisherGenerator.PUBLISHER_SCRIPTS);
     XhtmlNode body = html.addTag("body");
     body.h1().tx("IP Review"); // the sections below are h2, so the page needs a single h1 above them
     body.h2().tx("Unattributed Code Systems");

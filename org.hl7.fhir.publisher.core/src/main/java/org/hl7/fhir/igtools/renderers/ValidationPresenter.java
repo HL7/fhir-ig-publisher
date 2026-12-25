@@ -33,6 +33,7 @@ import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -63,6 +64,7 @@ import org.hl7.fhir.standalone.terminology.client.TerminologyClientContext.Termi
 import org.hl7.fhir.standalone.terminology.client.TerminologyClientManager;
 import org.hl7.fhir.standalone.terminology.client.TerminologyClientManager.InternalLogEvent;
 import org.hl7.fhir.model.utilities.OperationOutcomeUtilities;
+import org.hl7.fhir.utilities.http.ManagedWebAccess;
 import org.hl7.fhir.utilities.*;
 import org.hl7.fhir.utilities.i18n.I18nConstants;
 import org.hl7.fhir.utilities.validation.ValidationMessage;
@@ -72,6 +74,7 @@ import org.hl7.fhir.utilities.xhtml.NodeType;
 import org.hl7.fhir.utilities.xhtml.XhtmlComposer;
 import org.hl7.fhir.utilities.xhtml.XhtmlNode;
 import org.stringtemplate.v4.ST;
+import org.hl7.fhir.utilities.filesystem.ManagedFileAccess;
 
 public class ValidationPresenter implements Comparator<FetchedFile> {
 
@@ -362,6 +365,7 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
   private String globalCheck;
   private String draftDependencies;
   private TerminologyClientManager txServers;
+  private ExperimentalContentRenderer experimentalContent;
 
   boolean hintAboutNonMustSupport = false;
   boolean anyExtensionsAllowed = false;
@@ -426,6 +430,10 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
     this.displayWarnings = displayWarnings;
 
   }
+  public void setExperimentalContent(ExperimentalContentRenderer experimentalContent) {
+    this.experimentalContent = experimentalContent;
+  }
+
   private void determineCode() {
     if (provider.getCanonical().startsWith("http://hl7.org/fhir")) {
       String[] u = provider.getCanonical().split("\\/");
@@ -546,14 +554,15 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
         }
       }
     }
-    try (FileOutputStream s = new FileOutputStream(FileUtilities.changeFileExt(path, ".xml"))) {
+    try (FileOutputStream s = ManagedFileAccess.outStream(FileUtilities.changeFileExt(path, ".xml"))) {
       new XmlParser(context.getModelContext()).compose(s, validationBundle, true);
     }
 
     genQAText(title, files, path, filteredMessages, linkErrors);
-    genQATextForCompare(title, files, path, filteredMessages, linkErrors);
+    genQATextForCompare(title, files, path, allErrors);
     genQAESLintCompactText(title, files, path, filteredMessages, linkErrors);
     genTXServerQA(title, path);
+    genExperimentalQA(title, path);
     
     String summary = "Errors: " + err + ", Warnings: " + warn + ", Info: " + info+", Broken Links: "+brokenLinks;
     return path + "\r\n" + summary;
@@ -637,8 +646,9 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
       TerminologyClientContext master = txServers.getServerList().get(0);
       x.h2().tx("Primary Server: "+master.getAddress());
       genServerReport(x, master);
-      for (String s : Utilities.sorted(txServers.getServerMap().keySet())) {
-        TerminologyClientContext t = txServers.getServerMap().get(s);
+      Map<String, TerminologyClientContext> servers = txServers.getServerMap();
+      for (String s : Utilities.sorted(servers.keySet())) {
+        TerminologyClientContext t = servers.get(s);
         if (t != master) {
           x.h2().tx("Server: "+t.getAddress());
           genServerReport(x, t);          
@@ -646,8 +656,16 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
       }
     }
     
-    String page = genTxServersHeader(title)+new XhtmlComposer(false, true).compose(x.getChildNodes())+genTxServerFooter(title);
+    String page = genTxServersHeader(title, "Terminology Server Report")+new XhtmlComposer(false, true).compose(x.getChildNodes())+genTxServerFooter(title);
     FileUtilities.stringToFile(page, Utilities.path(FileUtilities.getDirectoryForFile(path), "qa-txservers.html"));    
+  }
+
+  private void genExperimentalQA(String title, String path) throws IOException {
+    if (experimentalContent == null) {
+      return;
+    }
+    String page = genTxServersHeader(title, "Experimental Content Report")+new XhtmlComposer(false, true).compose(experimentalContent.render().getChildNodes())+genTxServerFooter(title);
+    FileUtilities.stringToFile(page, Utilities.path(FileUtilities.getDirectoryForFile(path), ExperimentalContentRenderer.PAGE_NAME));
   }
 
   private void genServerReport(XhtmlNode x, TerminologyClientContext t) {
@@ -727,9 +745,10 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
     return t.render();
   }
 
-  private String genTxServersHeader(String title) {
+  private String genTxServersHeader(String title, String report) {
 
     ST t = template(headerTemplateTxServers);
+    t.add("report", report);
     t.add("version", statedVersion);
     t.add("toolsVersion", toolsVersion);
     t.add("versionCheck", versionCheckText());
@@ -833,12 +852,51 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
     FileUtilities.stringToFile(b.toString(), FileUtilities.changeFileExt(path, ".txt"));
   }
 
-  public void genQATextForCompare(String title, List<FetchedFile> files, String path, SuppressedMessageInformation filteredMessages, List<ValidationMessage> linkErrors)
+  /**
+   * qa.compare.txt is what the QA delta compares across builds. It ignores the IG's suppressed messages: when the
+   * wording of a suppressed message changes, the suppression stops matching, and the compare would show a message
+   * appearing (or disappearing) when only a few words changed. With every message in it, that shows as a changed line.
+   * (Duplicates and signposts are still left out, as in the other QA outputs.)
+   */
+  public void genQATextForCompare(String title, List<FetchedFile> files, String path, List<ValidationMessage> allErrors)
       throws IOException {
-    StringBuilder b = new StringBuilder();
-    b.append(genHeaderTxtForCompare(title, err, warn, info, brokenLinks));
-    b.append(genSummaryRowTxtInternal(linkErrors));
+    SuppressedMessageInformation noSuppression = new SuppressedMessageInformation();
+    List<ValidationMessage> linkErrors = filterMessages(null, allErrors, true, noSuppression);
     files = sorted(files);
+    Map<FetchedFile, List<ValidationMessage>> fileMessages = new HashMap<>();
+    int cErr = 0;
+    int cWarn = 0;
+    int cInfo = 0;
+    int cBrokenLinks = 0;
+    for (FetchedFile f : files) {
+      // not filterMessages(f, ...): that caches the suppressed list on the file
+      List<ValidationMessage> list = filterMessages(null, f.getErrors(), false, noSuppression);
+      fileMessages.put(f, list);
+      for (ValidationMessage vm : list) {
+        if (vm.getLevel() == IssueSeverity.FATAL || vm.getLevel() == IssueSeverity.ERROR) {
+          cErr++;
+        } else if (vm.getLevel() == IssueSeverity.WARNING) {
+          cWarn++;
+        } else if (!vm.isSignpost()) {
+          cInfo++;
+        }
+      }
+    }
+    for (ValidationMessage vm : linkErrors) {
+      if (isBrokenLink(vm)) {
+        cBrokenLinks++;
+      } else if (vm.getLevel() == null || vm.getLevel() == IssueSeverity.FATAL || vm.getLevel() == IssueSeverity.ERROR) {
+        cErr++;
+      } else if (vm.getLevel() == IssueSeverity.WARNING) {
+        cWarn++;
+      } else if (!vm.isSignpost()) {
+        cInfo++;
+      }
+    }
+
+    StringBuilder b = new StringBuilder();
+    b.append(genHeaderTxtForCompare(title, cErr, cWarn, cInfo, cBrokenLinks));
+    b.append(genSummaryRowTxtInternal(linkErrors));
     for (FetchedFile f : files) {
       if (!f.getResources().isEmpty()) {
         b.append(genSummaryRowTxt(f));
@@ -852,7 +910,7 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
     for (FetchedFile f : files) {
       if (!f.getResources().isEmpty()) {
         b.append(genStartTxt(f));
-        for (ValidationMessage vm : filterMessages(f, f.getErrors(), false, filteredMessages))
+        for (ValidationMessage vm : fileMessages.get(f))
           b.append(vm.getDisplay() + "\r\n");
         b.append(genEndTxt());
       }
@@ -1014,7 +1072,9 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
     Set<String> msgs = new HashSet<>();
     for (ValidationMessage message : messages) {
       boolean passesFilter = true;
-      if ((canSuppressErrors || !message.getLevel().isError()) && (!"HTML_PARSING_FAILED".equals(message.getMessageId()))) {
+      // a fatal message can't be suppressed: it's what stops the build (e.g. script in a page), and the suppressed
+      // messages come from the IG
+      if ((canSuppressErrors || !message.getLevel().isError()) && message.getLevel() != ValidationMessage.IssueSeverity.FATAL && (!"HTML_PARSING_FAILED".equals(message.getMessageId()))) {
         if (suppressedMessages.contains(message.getDisplay(), message) || suppressedMessages.contains(message.getMessage(), message) ||
               suppressedMessages.contains(message.getHtml(), message) || suppressedMessages.contains(message.getMessageId(), message) || 
               suppressedMessages.contains(message.getInvId(), message)) {
@@ -1068,36 +1128,8 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
       "    .code-hidden { display: none; }\r\n"+
       "    span.toggle  { font-size: 10px }\r\n"+
       "  </style>\r\n"+
-      "  <script>\r\n"+
-      "    function flip(id) {\r\n"+
-      "      var span = document.getElementById('s'+id);\r\n"+
-      "      var div = document.getElementById(id);\r\n"+
-      "      if (document.getElementById('s'+id).innerHTML == 'Show Reasoning') {\r\n"+
-      "        div.style.display = 'block';\r\n"+
-      "        span.innerHTML = 'Hide Reasoning';\r\n"+
-      "      } else {\r\n"+
-      "        div.style.display = 'none';\r\n"+
-      "        span.innerHTML = 'Show Reasoning';\r\n"+
-      "      }\r\n"+
-      "    }\r\n"+
-      "    function toggle(id) {\r\n"+
-      "      var span = document.getElementById('s'+id);\r\n"+
-      "      var div = document.getElementById(id);\r\n"+
-      "      if (document.getElementById('s'+id).innerHTML == 'Show Validation Information') {\r\n"+
-      "        div.style.display = 'block';\r\n"+
-      "        span.innerHTML = 'Hide Validation Information';\r\n"+
-      "      } else {\r\n"+
-      "        div.style.display = 'none';\r\n"+
-      "        span.innerHTML = 'Show Validation Information';\r\n"+
-      "      }\r\n"+
-      "    }\r\n"+
-      "    function toggleCodes() {\r\n"+
-      "      const codes = document.getElementsByClassName('code-value');\r\n"+
-      "      for (let code of codes) {\r\n"+
-      "        code.classList.toggle('code-hidden');\r\n"+
-      "      }\r\n"+
-      "    }\r\n"+
-      "  </script>\r\n"+
+      // no inline script or event handlers: fhir-publisher-scripts.js does what the buttons do (data-fhir-action)
+      "  <script src=\"fhir-publisher-scripts.js\"> </script>\r\n"+
       "</head>\r\n"+
       "<body style=\"margin: 20px; background-color: #ffffff\">\r\n"+
       " <h1>Validation Results for $title$</h1>\r\n"+
@@ -1119,6 +1151,7 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
       " <tr><td>HTA Analysis:</td><td>$csAnalysis$</td></tr>\r\n"+
       " <tr><td>R5 Dependencies:</td><td>$r5usage$</td></tr>\r\n"+
       " <tr><td>Draft Dependencies:</td><td>$draftDependencies$</td></tr>\r\n"+
+      " <tr><td>Experimental Content:</td><td><a href=\"qa-experimental.html\">$experimental$</a></td></tr>\r\n"+
       " <tr><td>Modifier Extensions:</td><td>$modifiers$</td></tr>\r\n"+
       " <tr><td>Previous Version Comparison:</td><td> $previousVersion$</td></tr>\r\n"+
       " <tr><td>IPA Comparison:</td><td> $ipaComparison$</td></tr>\r\n"+
@@ -1127,7 +1160,7 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
       "$noNarrative$"+
       "$noValidation$"+
       "$fragments$"+
-      " <tr><td>Summary:</td><td> errors = $err$, warn = $warn$, info = $info$, broken links = $brokenLinks$, pinned = $pinned$.  <button onclick=\"toggleCodes()\">Show Message Ids</button></td></tr>\r\n"+
+      " <tr><td>Summary:</td><td> errors = $err$, warn = $warn$, info = $info$, broken links = $brokenLinks$, pinned = $pinned$.  <button data-fhir-action=\"qa-codes\">Show Message Ids</button></td></tr>\r\n"+
       "</table>\r\n"+
       " <table class=\"grid\">\r\n"+
       "   <tr>\r\n"+
@@ -1138,7 +1171,7 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
       "<!DOCTYPE HTML>\r\n"+
       "<html xmlns=\"http://www.w3.org/1999/xhtml\" xml:lang=\"en\" lang=\"en\">\r\n"+
       "<head>\r\n"+
-      "  <title>$title$ : Terminology Server Report</title>\r\n"+
+      "  <title>$title$ : $report$</title>\r\n"+
       "  <link href=\"fhir.css\" rel=\"stylesheet\"/>\r\n"+
       "  <meta charset=\"utf-8\"/>\r\n"+
       "  <style>\r\n"+
@@ -1148,7 +1181,7 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
       "  </style>\r\n"+
       "</head>\r\n"+
       "<body style=\"margin: 20px; background-color: #ffffff\">\r\n"+
-      " <h1>Terminology Server Report for $title$</h1>\r\n"+
+      " <h1>$report$ for $title$</h1>\r\n"+
       " <p>Generated $time$, FHIR version $version$ for $packageId$#$igversion$ (canonical = <a href=\"$canonical$\">$canonical$</a> (<a href=\"$canonical$/history.html\">history</a>))</p>\r\n";
   
   private final String summaryTemplate = 
@@ -1165,7 +1198,7 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
   private final String startTemplate = 
       "<hr/>\r\n"+
       "<a name=\"$link$\"> </a>\r\n"+
-      "<h2><a href=\"$xlink$\">$path$</a> <span id=\"sv$id$\" class=\"toggle\" onclick=\"toggle('v$id$')\">Show Validation Information</span> <span class=\"vcount\" onclick=\"toggle('v$id$')\">$vsumm$</span></h2>\r\n"+
+      "<h2><a href=\"$xlink$\">$path$</a> <span id=\"sv$id$\" class=\"toggle\" data-fhir-action=\"qa-validation\" data-fhir-target=\"v$id$\">Show Validation Information</span> <span class=\"vcount\" data-fhir-action=\"qa-validation\" data-fhir-target=\"v$id$\">$vsumm$</span></h2>\r\n"+
       " <div style=\"border: 1px grey solid; display: none\" id=\"v$id$\">$signposts$</div>\r\n"+
       " <table class=\"grid\">\r\n";
   
@@ -1203,7 +1236,7 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
 
   private final String detailsTemplateTxLinkDiagnostics =
           "   <tr style=\"background-color: $color$\">\r\n"+
-                  "     <td><b>$path$</b></td><td><b>$level$</b></td><td><b>$msg$</b>$comment$ (from <a href=\"qa-txservers.html#$txsrvr$\">$txsrvr$</a>, see <a href=\"$tx$\">log</a>, or see <a href=\"#$vmid$\" onClick=\"document.getElementById('$vmid$').style.display='block'\">the servers logic</a>) <span class=\"code-value code-hidden\" style=\"font-size: 8px; color: navy\">$mid$</span><div id=\"$vmid$\" style=\"display:none\"><br/><pre>$diags$</pre></div></td>$ctxt$\r\n"+
+                  "     <td><b>$path$</b></td><td><b>$level$</b></td><td><b>$msg$</b>$comment$ (from <a href=\"qa-txservers.html#$txsrvr$\">$txsrvr$</a>, see <a href=\"$tx$\">log</a>, or see <a href=\"#$vmid$\" data-fhir-action=\"show\" data-fhir-target=\"$vmid$\">the servers logic</a>) <span class=\"code-value code-hidden\" style=\"font-size: 8px; color: navy\">$mid$</span><div id=\"$vmid$\" style=\"display:none\"><br/><pre>$diags$</pre></div></td>$ctxt$\r\n"+
                   "   </tr>\r\n";
 
   private final String detailsTemplateTxNoLink =
@@ -1213,12 +1246,12 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
 
   private final String detailsTemplateTxNoLinkDiagnostics =
           "   <tr style=\"background-color: $color$\">\r\n"+
-                  "     <td><b>$path$</b></td><td><b>$level$</b></td><td><b>$msg$</b>$comment$ (from <a href=\"qa-txservers.html#$txsrvr$\">$txsrvr$</a> - see <a href=\"#$vmid$\" onClick=\"document.getElementById('$vmid$').style.display='block'\">the servers logic</a>) <span class=\"code-value code-hidden\" style=\"font-size: 8px; color: navy\">$mid$</span><div id=\"$vmid$\" style=\"display:none\"><br/><pre>$diags$</pre></div></td>$ctxt$\r\n"+
+                  "     <td><b>$path$</b></td><td><b>$level$</b></td><td><b>$msg$</b>$comment$ (from <a href=\"qa-txservers.html#$txsrvr$\">$txsrvr$</a> - see <a href=\"#$vmid$\" data-fhir-action=\"show\" data-fhir-target=\"$vmid$\">the servers logic</a>) <span class=\"code-value code-hidden\" style=\"font-size: 8px; color: navy\">$mid$</span><div id=\"$vmid$\" style=\"display:none\"><br/><pre>$diags$</pre></div></td>$ctxt$\r\n"+
                   "   </tr>\r\n";
 
   private final String detailsTemplateWithExtraDetails = 
       "   <tr style=\"background-color: $color$\">\r\n"+
-      "     <td><b><a href=\"$pathlink$\">$path$</a></b></td><td><b>$level$</b></td><td><b>$msg$</b>$comment$ <span id=\"s$id$\" class=\"flip\" onclick=\"flip('$id$')\">Show Reasoning</span><div id=\"$id$\" style=\"display: none\"><p>&nbsp;</p>$msgdetails$</div> <span class=\"code-value code-hidden\" style=\"font-size: 8px; color: navy\">$mid$</span></td>$ctxt$\r\n"+
+      "     <td><b><a href=\"$pathlink$\">$path$</a></b></td><td><b>$level$</b></td><td><b>$msg$</b>$comment$ <span id=\"s$id$\" class=\"flip\" data-fhir-action=\"qa-reasoning\" data-fhir-target=\"$id$\">Show Reasoning</span><div id=\"$id$\" style=\"display: none\"><p>&nbsp;</p>$msgdetails$</div> <span class=\"code-value code-hidden\" style=\"font-size: 8px; color: navy\">$mid$</span></td>$ctxt$\r\n"+
       "   </tr>\r\n";
       
   private final String detailsTemplateWithLink = 
@@ -1290,6 +1323,7 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
     t.add("txserverlist", txserverlist());
     t.add("dependencyCheck", dependencies);
     t.add("draftDependencies", draftDependencies);
+    t.add("experimental", experimentalContent == null ? "n/a" : experimentalContent.summary());
     t.add("relatedIgs", relatedIgs());
     t.add("dependentIgs", dependentIgs.getCountDesc());    
     t.add("csAnalysis", csAnalysis);
@@ -1832,8 +1866,11 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
   }
 
   private String getServer(String server) {
-    if (txServers.getServerMap().containsKey(server)) {
-      return txServers.getServerMap().get(server).getClient().getAddress();
+    Map<String, TerminologyClientContext> servers = txServers.getServerMap();
+    // the manager keeps a server under its https address (when that's what it uses)
+    TerminologyClientContext tc = servers.containsKey(server) ? servers.get(server) : servers.get(ManagedWebAccess.makeSecureRef(server));
+    if (tc != null) {
+      return tc.getClient().getAddress();
     } else if (Utilities.noString(server)) {
       return "server";
     } else {
@@ -1854,7 +1891,7 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
   }
 
   private String date(ValidationMessage vm) {
-    return vm.getRuleDate() != null  ? new SimpleDateFormat("YYYY-MM-DD").format(vm.getRuleDate()) : "????";
+    return vm.getRuleDate() != null  ? new SimpleDateFormat("yyyy-MM-dd").format(vm.getRuleDate()) : "????";
   }
   
   private String stripId(String loc) {

@@ -26,6 +26,7 @@ import org.hl7.fhir.utilities.UserDataNames;
 import org.hl7.fhir.utilities.*;
 import org.hl7.fhir.utilities.filesystem.CSFile;
 import org.hl7.fhir.utilities.i18n.RegionToLocaleMapper;
+import org.hl7.fhir.utilities.i18n.RenderingI18nContext;
 import org.hl7.fhir.utilities.json.model.JsonArray;
 import org.hl7.fhir.utilities.json.model.JsonObject;
 import org.hl7.fhir.utilities.json.model.JsonPrimitive;
@@ -42,6 +43,7 @@ import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.function.Function;
+import org.hl7.fhir.utilities.filesystem.ManagedFileAccess;
 
 /**
  * this class is part of the Publisher Core cluster. See @Publisher for discussion
@@ -50,7 +52,6 @@ public class PublisherBase implements ILoggingService {
 
   @Getter @Setter public PublisherFields pf;
   @Getter final public PublisherSettings settings;
-
 
   public PublisherBase() {
     settings = new PublisherSettings();
@@ -78,6 +79,38 @@ public class PublisherBase implements ILoggingService {
     return df.format(cal.getTime());
   }
 
+  /**
+   * While one of the IG's own resources is being rendered, problems the renderers find in the content go in the QA
+   * for that resource. Contexts copied from these ones report to the same place. Anything that makes its own rendering
+   * context (e.g. the comparison with previous versions) doesn't report them.
+   *
+   * Always followed by stopReportingRenderingProblems() in a finally
+   */
+  protected void reportRenderingProblems(FetchedFile f, FetchedResource r) {
+    setRenderingProblemListener(link -> reportUnresolvedLink(f, r.fhirType()+"/"+r.getId(), link));
+  }
+
+  /** a [[[link]]] in a resource or a page that couldn't be resolved */
+  protected void reportUnresolvedLink(FetchedFile f, String path, String link) {
+    ValidationMessage vm = new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.NOTFOUND, path,
+      pf.rc.formatPhrase(RenderingI18nContext.DATA_REND_MKDWN_LNK, link), ValidationMessage.IssueSeverity.WARNING);
+    // the same content is processed several times (narrative, fragments, languages)
+    if (!f.getErrors().contains(vm)) {
+      f.getErrors().add(vm);
+    }
+  }
+
+  protected void stopReportingRenderingProblems() {
+    setRenderingProblemListener(null);
+  }
+
+  private void setRenderingProblemListener(RenderingContext.IRenderingProblemListener listener) {
+    pf.rc.setProblemListener(listener);
+    for (RenderingContext lrc : pf.rcLangs.langValues()) {
+      lrc.setProblemListener(listener);
+    }
+  }
+
   protected boolean isAdditionalResource(FetchedResource r) {
     return pf.versionConvertorRegistry.isHandled(r.fhirType(), "6.0.0", pf.context.getFHIRVersion());
   }
@@ -102,11 +135,27 @@ public class PublisherBase implements ILoggingService {
   }
 
   protected String focusDir() {
-    String dir = settings.getConfigFile().endsWith("ig.ini") ? settings.getConfigFile().substring(0, settings.getConfigFile().length()-6) : settings.getConfigFile();
-    if (dir.endsWith(File.separatorChar+".")) {
-      dir = dir.substring(0, dir.length()-2);
+    return focusDir(settings.getConfigFile());
+  }
+
+  /**
+   * The IG's folder. -ig names the folder, or the IG's ini file, which needn't be called ig.ini (-ig /x/custom.ini):
+   * its folder is the one it's in. This is the folder that file access is limited to, and that is checked for links
+   * out, so it has to be the folder, not the file
+   */
+  static String focusDir(String configFile) {
+    String cf = configFile;
+    if (cf.endsWith(File.separatorChar+".")) {
+      cf = cf.substring(0, cf.length()-2);
     }
-    return Utilities.noString(dir) ? PublisherBase.getCurentDirectory() : dir;
+    if (Utilities.noString(cf)) {
+      return PublisherBase.getCurentDirectory();
+    }
+    File f = new File(cf);
+    if (f.isFile() || (!f.exists() && cf.toLowerCase(java.util.Locale.ROOT).endsWith(".ini"))) {
+      return f.getAbsoluteFile().getParent();
+    }
+    return cf;
   }
 
   @Override
@@ -157,7 +206,7 @@ public class PublisherBase implements ILoggingService {
   }
 
   protected boolean isTemplate() throws IOException {
-    File pack = new File(Utilities.path(settings.getConfigFile(), "package", "package.json"));
+    File pack = ManagedFileAccess.file(Utilities.path(settings.getConfigFile(), "package", "package.json"));
     if (pack.exists()) {
       JsonObject json = org.hl7.fhir.utilities.json.parser.JsonParser.parseObject(pack);
       if (json.has("type") && "fhir.template".equals(json.asString("type"))) {
@@ -196,7 +245,7 @@ public class PublisherBase implements ILoggingService {
   }
 
   protected void forceDir(String dir) throws Exception {
-    File f = new File(dir);
+    File f = ManagedFileAccess.file(dir);
     if (!f.exists())
       FileUtilities.createDirectory(dir);
     else if (!f.isDirectory())
@@ -250,11 +299,11 @@ public class PublisherBase implements ILoggingService {
 
   protected String oidIniLocation() throws IOException {
     String f = Utilities.path(FileUtilities.getDirectoryForFile(this.pf.igName), "oids.ini");
-    if (new File(f).exists()) {
+    if (ManagedFileAccess.file(f).exists()) {
       if (this.pf.isSushi) {
         String nf = Utilities.path(this.pf.rootDir, "oids.ini");
         FileUtilities.copyFile(f, nf);
-        new File(f).delete();
+        ManagedFileAccess.file(f).delete();
         return nf;
       }
       return f;
@@ -312,8 +361,8 @@ public class PublisherBase implements ILoggingService {
     }
     outputTracker.add(path);
 
-    File f = new CSFile(path);
-    File folder = new File(FileUtilities.getDirectoryForFile(f));
+    File f = ManagedFileAccess.csfile(path);
+    File folder = ManagedFileAccess.file(FileUtilities.getDirectoryForFile(f));
     if (!folder.exists()) {
       FileUtilities.createDirectory(folder.getAbsolutePath());
     }
@@ -581,17 +630,17 @@ public class PublisherBase implements ILoggingService {
 
   protected Locale inferDefaultNarrativeLang(final boolean logDecision) {
     if (logDecision) {
-      logDebugMessage(LogCategory.INIT, "-force-language="+ pf.forcedLanguage
+      logDebugMessage(LogCategory.INIT, "-force-language="+ settings.getForcedLanguage()
               + " defaultTranslationLang="+ pf.defaultTranslationLang
               + (pf.sourceIg == null ? "" : " sourceIg.language="+ pf.sourceIg.getLanguage()
               + " sourceIg.jurisdiction="+ pf.sourceIg.getJurisdictionFirstRep().getCodingFirstRep().getCode())
       );
     }
-    if (pf.forcedLanguage != null) {
+    if (settings.getForcedLanguage() != null) {
       if (logDecision) {
-        logMessage("Using " + pf.forcedLanguage + " as the default narrative language. (-force-language has been set)");
+        logMessage("Using " + settings.getForcedLanguage() + " as the default narrative language. (-force-language has been set)");
       }
-      return pf.forcedLanguage;
+      return settings.getForcedLanguage();
     }
     if (pf.defaultTranslationLang != null) {
       if (logDecision) {
@@ -645,7 +694,71 @@ public class PublisherBase implements ILoggingService {
     //  	}
   }
 
+  /**
+   * Whether a file is jekyll's configuration file (_config.yml, or the .yaml / .toml forms). The publisher gives jekyll
+   * its own configuration (see PublisherGenerator.runJekyll), because jekyll's configuration can run ruby, so these are
+   * never copied to where jekyll runs
+   */
+  public static boolean isJekyllConfigFile(String name) {
+    return name != null && Utilities.existsInList(name.toLowerCase(Locale.ROOT), "_config.yml", "_config.yaml", "_config.toml");
+  }
+
+  /**
+   * A jekyll configuration file in a page folder (see isJekyllConfigFile) isn't loaded. One from the template (its
+   * folders, or what its scripts made in the temp folder) is noted in the QA. One from the IG stops the ci-build (and
+   * builds for publication); otherwise the QA says it's not acceptable there
+   *
+   * @return true if the file is a jekyll configuration file, which the caller mustn't load
+   */
+  protected boolean isIgnoredJekyllConfig(FetchedFile file) {
+    if (file.getPath() == null || !isJekyllConfigFile(new File(file.getPath()).getName())) {
+      return false;
+    }
+    if (isInFolder(file.getPath(), new File(pf.rootDir, "template").getPath()) || isInFolder(file.getPath(), pf.tempDir)) {
+      noteTemplateJekyllConfig(file.getPath());
+    } else if (activeContentStops()) {
+      throw new FHIRException("The IG has a jekyll configuration file ("+file.getPath()+"). That is not allowed on the ci-build: the IG Publisher "
+          + "provides jekyll's configuration itself, because jekyll's configuration can run code. Remove it from the IG");
+    } else {
+      // the location of a Publisher message is a FHIRPath, so the file is named in the message
+      pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.BUSINESSRULE, "ImplementationGuide",
+          "The IG has a jekyll configuration file ("+relativeToRoot(file.getPath())+"). It is not used (the IG Publisher provides jekyll's configuration itself, because jekyll's "
+          + "configuration can run code), and it is not acceptable on the ci-build, which will refuse to build the IG. Remove it from the IG",
+          ValidationMessage.IssueSeverity.WARNING).setMessageId("IG_JEKYLL_CONFIG"));
+    }
+    return true;
+  }
+
+  /** a hint in the QA, once, that the template's jekyll configuration file wasn't used */
+  protected void noteTemplateJekyllConfig(String path) {
+    if (!pf.templateJekyllConfigNoted) {
+      pf.templateJekyllConfigNoted = true;
+      pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.INFORMATIONAL, "ImplementationGuide",
+          "The template provides a jekyll configuration file ("+relativeToRoot(path)+"), which is ignored: the IG Publisher provides jekyll's configuration itself",
+          ValidationMessage.IssueSeverity.INFORMATION).setMessageId("TEMPLATE_JEKYLL_CONFIG"));
+    }
+  }
+
+  /** the path relative to the IG's root folder, for a message (or the path, if it isn't in it) */
+  private String relativeToRoot(String path) {
+    String root = pf.rootDir.endsWith(File.separator) ? pf.rootDir : pf.rootDir + File.separator;
+    return path.startsWith(root) ? path.substring(root.length()) : path;
+  }
+
+  private static boolean isInFolder(String path, String folder) {
+    try {
+      String f = new File(folder).getCanonicalPath();
+      String p = new File(path).getCanonicalPath();
+      return p.startsWith(f + File.separator);
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
   protected boolean loadPrePage(FetchedFile file, PreProcessInfo ppinfo) {
+    if (isIgnoredJekyllConfig(file)) {
+      return false;
+    }
     FetchedFile existing = pf.altMap.get("pre-page/"+file.getPath());
     if (existing == null || existing.getTime() != file.getTime() || existing.getHash() != file.getHash()) {
       file.setProcessMode(ppinfo.hasXslt() && !file.getPath().endsWith(".md") ? FetchedFile.PROCESS_XSLT : FetchedFile.PROCESS_NONE);
@@ -694,7 +807,9 @@ public class PublisherBase implements ILoggingService {
                 utils = new ProfileUtilities(this.pf.context, null, this.pf.igpkp);
                 utils.setXver(this.pf.context.getXVer());
                 utils.setForPublication(true);
-                utils.setMasterSourceFileNames(this.pf.specMaps.get(0).getTargets());
+                for (SpecMapManager map : this.pf.specMaps) {
+                  utils.getTargetPageSets().add(map.asTargetPageSet());
+                }
                 utils.setLocalFileNames(pageTargets());
                 if (VersionUtilities.isR4Plus(this.pf.version)) {
                   utils.setNewSlicingProcessing(true);
@@ -756,6 +871,9 @@ public class PublisherBase implements ILoggingService {
           changed = true;
           sd.getDifferential().getElementList().add(0, new ElementDefinition().setPath(p == null ? sd.getType() : p.substring(0, p.indexOf("."))));
         }
+        for (SpecMapManager map : this.pf.specMaps) {
+          utils.getTargetPageSets().add(map.asTargetPageSet());
+        }
         utils.setDefWebRoot(this.pf.igpkp.getCanonical());
         try {
           if (base.getUserString(UserDataNames.render_webroot) != null) {
@@ -790,6 +908,7 @@ public class PublisherBase implements ILoggingService {
     logDebugMessage(LogCategory.CONTEXT, "Context.See "+sd.getUrl());
     this.pf.context.cacheResourceFromPackage(sd, this.pf.packageInfo);
   }
+
 
   protected boolean checkCanonicalsForVersions(FetchedFile f, CanonicalResource bc, boolean snapshotMode) {
     boolean changed = false;
@@ -858,7 +977,7 @@ public class PublisherBase implements ILoggingService {
         return true;
       }
     } else {
-      Map<String, String> lst = PublisherBase.this.pf.validationFetcher.fetchCanonicalResourceVersionMap(null, null, url);
+      Map<String, String> lst = PublisherBase.this.pf.validationFetcher.fetchCanonicalResourceVersionMap(null, url);
       if (lst.size() < 2) {
         return false;
       } else {
@@ -880,11 +999,13 @@ public class PublisherBase implements ILoggingService {
     boolean changed = false;
     int i = 0;
     for (ValueSet.ConceptSetComponent inc : vs.getCompose().getIncludeList()) {
-      changed = checkValueSetVersions(f, inc, "ValueSet.compose.include["+i+"]") || changed;
+      changed = checkValueSetVersionsLatest(f, inc, "ValueSet.compose.include["+i+"]") || changed;
       i++;
     }
+    i = 0;
     for (ValueSet.ConceptSetComponent inc : vs.getCompose().getExcludeList()) {
       changed = checkValueSetVersionsLatest(f, inc, "ValueSet.compose.exclude["+i+"]") || changed;
+      i++;
     }
     return changed;
   }
@@ -909,7 +1030,9 @@ public class PublisherBase implements ILoggingService {
     ProfileUtilities utils = new ProfileUtilities(pf.context, null, pf.igpkp);
     utils.setXver(pf.context.getXVer());
     utils.setForPublication(true);
-    utils.setMasterSourceFileNames(pf.specMaps.get(0).getTargets());
+    for (SpecMapManager map : this.pf.specMaps) {
+      utils.getTargetPageSets().add(map.asTargetPageSet());
+    }
     utils.setLocalFileNames(pageTargets());
     if (VersionUtilities.isR4Plus(pf.version)) {
       utils.setNewSlicingProcessing(true);
@@ -962,6 +1085,17 @@ public class PublisherBase implements ILoggingService {
 
   protected boolean isSameResource(ImplementationGuide.ImplementationGuideDefinitionResourceComponent ir, CanonicalResource mr) {
     return ir.getReference().getReference().equals(mr.fhirType()+"/"+mr.getId());
+  }
+
+  /**
+   * Whether active content that isn't allowed stops the build, and pages carry the content security policy: the
+   * ci-build, and builds for publication (unless -publish-allow-active-content). Not other builds: the policy stops
+   * scripts on pages opened from disk
+   */
+  protected boolean activeContentStops() {
+    boolean ci = settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD || settings.getMode() == PublisherUtils.IGBuildMode.WEBSERVER;
+    boolean publishing = (settings.isPublishing() || settings.isPublicationProcess()) && !settings.isPublishAllowActiveContent();
+    return ci || publishing;
   }
 
   protected String preProcessMarkdown(String description) throws Exception {
@@ -1432,7 +1566,7 @@ public class PublisherBase implements ILoggingService {
     // before we truncate the same path) and correct the core deps. package.json carries no
     // resourceType, so .index.json/.index.db need no rebuild.
     NpmPackage tgz;
-    try (InputStream in = new FileInputStream(packageFilename)) {
+    try (InputStream in = ManagedFileAccess.inStream(packageFilename)) {
       tgz = NpmPackage.fromPackage(in);
     }
     JsonObject tgzDeps = tgz.getNpm().forceObject("dependencies");
@@ -1453,7 +1587,7 @@ public class PublisherBase implements ILoggingService {
       tgzDeps.add(core[0], core[1]);
       manifestDeps.add(core[0], core[1]);
     }
-    try (OutputStream out = new FileOutputStream(packageFilename)) {
+    try (OutputStream out = ManagedFileAccess.outStream(packageFilename)) {
       tgz.save(out);
     }
     return true;
@@ -1698,7 +1832,7 @@ public class PublisherBase implements ILoggingService {
           return true;
         }
       } else {
-        Map<String, String> lst = PublisherBase.this.pf.validationFetcher.fetchCanonicalResourceVersionMap(null, null, url);
+        Map<String, String> lst = PublisherBase.this.pf.validationFetcher.fetchCanonicalResourceVersionMap(null, url);
         if (lst.size() < 2) {
           return false;
         } else {

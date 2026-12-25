@@ -34,6 +34,7 @@ import java.util.Locale;
 import java.util.Set;
 
 import org.hl7.fhir.exceptions.FHIRException;
+import org.hl7.fhir.services.conformance.profile.ProfileUtilities.TargetPageSet;
 import org.hl7.fhir.services.context.IContextResourceLoaderN;
 import org.hl7.fhir.model.core.Constants;
 import org.hl7.fhir.utilities.FileUtilities;
@@ -84,7 +85,9 @@ public class SpecMapManager {
   private String npmVId;
   private IContextResourceLoaderN loader;
   private JsonObject r5ExampleMap;
-  
+  private TargetPageSet targetPageSet;
+
+
   private SpecMapManager() {
     
   }
@@ -100,7 +103,7 @@ public class SpecMapManager {
     spec.add("webUrl", webUrl);
     if (genDate != null) {
       spec.add("date", new SimpleDateFormat("yyyy-MM-dd", new Locale("en", "US")).format(genDate.getTime()));
-      spec.add("date-time", new SimpleDateFormat("yyyyMMddhhmmssZ", new Locale("en", "US")).format(genDate.getTime()));
+      spec.add("date-time", new SimpleDateFormat("yyyyMMddHHmmssZ", new Locale("en", "US")).format(genDate.getTime()));
     }
     paths = new JsonObject();
     spec.add("paths", paths);
@@ -599,5 +602,14 @@ public class SpecMapManager {
     this.loader = loader;
   }
 
-  
+  public TargetPageSet asTargetPageSet() {
+    if (targetPageSet == null) {
+      targetPageSet = new TargetPageSet();
+      targetPageSet.setWebBase(base);
+      targetPageSet.setUrls(new HashSet<>());
+      targetPageSet.getUrls().addAll(getPathUrls());
+      targetPageSet.setTargets(getTargets());
+    }
+    return targetPageSet;
+  }
 }

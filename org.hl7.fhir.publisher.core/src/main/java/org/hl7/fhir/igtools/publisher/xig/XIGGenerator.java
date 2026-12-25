@@ -40,7 +40,7 @@ public class XIGGenerator {
     FileUtilities.createDirectory(cache);
     pcm = new FilesystemPackageCacheManager.Builder().build();
     String ds = new SimpleDateFormat("dd MMM yyyy", new Locale("en", "US")).format(Calendar.getInstance().getTime());
-    String dl = new SimpleDateFormat("yyyy-MM-dd'T'hh:mm:ssZ", new Locale("en", "US")).format(Calendar.getInstance().getTime());
+    String dl = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", new Locale("en", "US")).format(Calendar.getInstance().getTime());
     date = "<span title=\""+dl+"\">"+ds+"</span>";    
   }
   
@@ -260,6 +260,7 @@ public class XIGGenerator {
     pv.setCache(cache);
     pv.setOldVersions(false);
     pv.setCorePackages(true);
+    pv.setAllowDuplicateNames(true);
     XIGDatabaseBuilder gather = new XIGDatabaseBuilder(target, step == 1 || step == 0, new SimpleDateFormat("dd MMM yyyy", new Locale("en", "US")).format(Calendar.getInstance().getTime()));
     pv.setProcessor(gather);
 
