@@ -1,0 +1,143 @@
+# This workflow builds publisher.jar, and can attach it to a draft GitHub release.
+#
+# It builds the core library from its source on GitHub too: the release that core_version in pom.xml names. So
+# publisher.jar can be released when that version of the core library is not on Maven Central (or not yet). This workflow
+# does not publish anything to Maven Central, and it does not run the tests: the release branch pipeline does that.
+#
+# It is started by hand, for a branch or tag: Actions > Publisher jar > Run workflow. The jar is kept as an artifact of
+# the run. With "Create a draft release", there is also a draft release named after the version in pom.xml. Its tag is
+# only created when a maintainer publishes it.
+#
+# The jar in the draft release has no .asc file: add it as for other releases. GitHub records which commit and workflow the
+# jar was built from, which can be checked with: gh attestation verify publisher.jar --repo HL7/fhir-ig-publisher
+
+name: Publisher jar
+
+on:
+  workflow_dispatch:
+    inputs:
+      core-ref:
+        description: Branch or tag of the core library (if empty, the release that core_version in pom.xml names, or master for a snapshot)
+        type: string
+        default: ''
+      draft-release:
+        description: Create a draft release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build publisher.jar
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.versions.outputs.version }}
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@ec9f2d5744a09debf3a187a3f4f675c53b671911 # v2.13.0
+        with:
+          egress-policy: audit
+
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Read the versions from pom.xml
+        id: versions
+        env:
+          CORE_REF: ${{ inputs.core-ref }}
+          DRAFT_RELEASE: ${{ inputs.draft-release }}
+        run: |
+          version=$(python3 -c 'import xml.etree.ElementTree as x; print(x.parse("pom.xml").findtext("{*}version"))')
+          core=$(python3 -c 'import xml.etree.ElementTree as x; print(x.parse("pom.xml").findtext("{*}properties/{*}core_version"))')
+          echo "Publisher $version, core library $core"
+          if [ "$DRAFT_RELEASE" = true ]; then
+            case "$version $core" in
+              *-SNAPSHOT*) echo "::error::A release can't have or use a snapshot version"; exit 1 ;;
+            esac
+          fi
+          case "$core" in
+            *-SNAPSHOT) default_ref=master ;;
+            *) default_ref=$core ;;
+          esac
+          {
+            echo "version=$version"
+            echo "core=$core"
+            echo "core-ref=${CORE_REF:-$default_ref}"
+          } >> "$GITHUB_OUTPUT"
+
+      # Leaves the jar in ig-publisher.jar
+      - name: Build the core library and the publisher
+        uses: ./.github/actions/build-and-cache-ig-publisher
+        with:
+          ref: ${{ github.sha }}
+          core-ref: ${{ steps.versions.outputs.core-ref }}
+
+      # Otherwise the build above took the core library from Maven Central, and not from what it built
+      - name: Check that the core library is the version in pom.xml
+        env:
+          CORE: ${{ steps.versions.outputs.core }}
+        run: |
+          built=$(python3 -c 'import xml.etree.ElementTree as x; print(x.parse("core-build/pom.xml").findtext("{*}version"))')
+          if [ "$built" != "$CORE" ]; then
+            echo "::error::The core library that was built is $built, but core_version in pom.xml is $CORE"
+            exit 1
+          fi
+
+      - name: Check that the jar starts, and is the version in pom.xml
+        env:
+          VERSION: ${{ steps.versions.outputs.version }}
+        run: |
+          mv ig-publisher.jar publisher.jar
+          java -jar publisher.jar -v | tee version.txt
+          grep -F "$VERSION" version.txt
+
+      - name: Keep the jar
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: publisher
+          path: publisher.jar
+          if-no-files-found: error
+          compression-level: 0
+
+  draft-release:
+    name: Create a draft release
+    if: inputs.draft-release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # To create the draft release
+      id-token: write  # These two to record what the jar was built from
+      attestations: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@ec9f2d5744a09debf3a187a3f4f675c53b671911 # v2.13.0
+        with:
+          egress-policy: audit
+
+      # For RELEASE_NOTES.md
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Get the jar
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: publisher
+
+      - name: Record what the jar was built from
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: publisher.jar
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$VERSION" publisher.jar --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" --title "$VERSION" --notes-file RELEASE_NOTES.md
