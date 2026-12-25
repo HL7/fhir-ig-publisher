@@ -1,5 +1,6 @@
 package org.hl7.fhir.igtools.publisher;
 
+import org.hl7.fhir.validation.ValidatorSettings;
 import lombok.Getter;
 import lombok.Setter;
 import org.hl7.fhir.convertors.igs.r5.testing.TestingR4Convertor;
@@ -53,7 +54,6 @@ public class PublisherFields {
     @Getter private Calendar execTime = Calendar.getInstance();
 
 
-    Locale forcedLanguage;
     String igPack = "";
     boolean appendTrailingSlashInDataFile;
     boolean newIg = false;
@@ -64,7 +64,7 @@ public class PublisherFields {
     Map<String, String> countryCodeFor2Letter = null;
     Map<String, String> shortCountryCode = null;
     Map<String, String> stateNameForCode = null;
-    Map<String, Map<String, ElementDefinition>> sdMapCache = new HashMap<String, Map<String, ElementDefinition>>();
+    RapidoTracker.ElementMapCache sdMapCache = new RapidoTracker.ElementMapCache();
     // see StructureDefinitionRenderer.setUsageCache(); only set while the html outputs are generated
     Map<org.hl7.fhir.services.elementmodel.Element, Set<String>> sdUsageCache;
     List<String> ignoreFlags = null;
@@ -349,6 +349,7 @@ public class PublisherFields {
     boolean needsRegen = false;
 
     ValidatorSession validatorSession;
+    ValidatorSettings validatorSettings; // what every validation of the IG's resources is run with
     ValidationPresenter.LanguagePopulationPolicy langPolicy = ValidationPresenter.LanguagePopulationPolicy.NONE;
 
     List<String> testDataFactories;
@@ -367,6 +368,8 @@ public class PublisherFields {
     PublisherUtils.UMLGenerationMode generateUml = PublisherUtils.UMLGenerationMode.NONE;
 
     List<String> suppressedMappings = new ArrayList<>();
+    /** suppress-draft-warnings-for-package: packages (id, optionally #version) whose draft resources aren't reported as draft */
+    List<String> suppressedDraftPackages = new ArrayList<>();
 
     PublisherSigner signer;
     RendererFactory rendererFactory = makeRendererFactory();
@@ -403,6 +406,8 @@ public class PublisherFields {
     @Getter @Setter private boolean signatureAsR6;
     // signatures-agent-who: who a signature says signed it (see PublisherSigner.setWho)
     @Getter @Setter private String signatureAgentWho;
+    // signatures-jades: sign as the JAdES proposal has it (see PublisherSigner.jades)
+    @Getter @Setter private boolean signatureJades;
 
     public String packageId() {
         var ig = publishedIg == null ? sourceIg : publishedIg;

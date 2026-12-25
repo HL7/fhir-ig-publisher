@@ -32,10 +32,12 @@ import org.hl7.fhir.services.context.IWorkerContext;
 import org.hl7.fhir.standalone.context.SimpleWorkerContext;
 import org.hl7.fhir.services.elementmodel.Element;
 import org.hl7.fhir.services.elementmodel.Manager;
+import org.hl7.fhir.model.core.DateTimeType;
 import org.hl7.fhir.model.utilities.formats.FhirFormat;
 import org.hl7.fhir.services.elementmodel.ParserBase;
 import org.hl7.fhir.model.utilities.formats.OutputStyle;
 import org.hl7.fhir.services.terminology.ValidationResult;
+import org.hl7.fhir.utilities.Utilities;
 import org.hl7.fhir.utilities.*;
 import org.hl7.fhir.utilities.validation.ValidationOptions;
 import org.hl7.fhir.validation.instance.utils.DigitalSignatureSupport;
@@ -68,55 +70,24 @@ public class PublisherSigner {
   // private key will be used that overrrides this one
 
   private static final String DEF_X509_CERT = "-----BEGIN CERTIFICATE-----\n"
-      + "MIIDozCCAoqgAwIBAgIBADANBgkqhkiG9w0BAQ0FADBrMQswCQYDVQQGEwJ1czER\n"
-      + "MA8GA1UECAwITWlzc291cmkxDDAKBgNVBAoMA0hMNzEQMA4GA1UEAwwHaGw3Lm9y\n"
-      + "ZzESMBAGA1UEBwwJQW5uIEFyYm9yMRUwEwYDVQQLDAxJRyBQdWJsaXNoZXIwHhcN\n"
-      + "MjUwNjE5MDIzMDMzWhcNMjYwNjIwMDIzMDMzWjBrMQswCQYDVQQGEwJ1czERMA8G\n"
-      + "A1UECAwITWlzc291cmkxDDAKBgNVBAoMA0hMNzEQMA4GA1UEAwwHaGw3Lm9yZzES\n"
-      + "MBAGA1UEBwwJQW5uIEFyYm9yMRUwEwYDVQQLDAxJRyBQdWJsaXNoZXIwggEjMA0G\n"
-      + "CSqGSIb3DQEBAQUAA4IBEAAwggELAoIBAgC9Us8v0UyOy+XWLRff29GHQa9axqtD\n"
-      + "ao7azsWnF2/ABdg1g6dOF/0ZkrhLdqJISj8MlSP5VLou67iZIH0RxRMfSA0e/fi9\n"
-      + "DE8QSzpIOlueeH2M8Q2VesKp3hIkp+xCaGPbc4L0kZVkE6EW+TUR7QTs1NkaxtwY\n"
-      + "vW87gKzn6BL0Yx/5mu1UFWcJ/XtLHkiagtIbSiEXSdsjxviObJM2SaV3taCaayGK\n"
-      + "VFpU6rPLD/VRart6ZP1CJQ2zlIskEEOnnUKEUuwcFpL7t5FXiHVOX0hZ5fsuGYt8\n"
-      + "EuLwa7giEQvf/PaQbTrTVMOdKH/EGVJI81MfNgzEbrA/CvcG/lgG3DM+JwIDAQAB\n"
-      + "o1AwTjAdBgNVHQ4EFgQUqBKo2iQ0R5r5GiNlh2sNCzEq9QIwHwYDVR0jBBgwFoAU\n"
-      + "qBKo2iQ0R5r5GiNlh2sNCzEq9QIwDAYDVR0TBAUwAwEB/zANBgkqhkiG9w0BAQ0F\n"
-      + "AAOCAQIAi8FVsqZJ4Ofiigjgp4+CeHDx6LJRuq6YoiNerxJ4l+ET4Bb7j8E/DDeE\n"
-      + "febEQvwPrhlOyFOfyoszaBnF8Ep/Hk7Oj6cpLhoAHjeV3GUy+3xg3NB3DuE7Jhnx\n"
-      + "99kwfRL9tOXJ5+Ll1AIhyT0JID8J6/99Q5VmwSCUeRfnhnnigZlwS4VhAoanhrqz\n"
-      + "wXvpOco+HyhL0y3mmbBH/eKU+H5P+L2IFiSFL6XAL4PM3pYI/zj+NyhAXZZZwllR\n"
-      + "joIKflGOO8HUc5iJiTHhYo0iKS1lPxCHoKyA+aVEaVE/goqBwoe3V9mxHAz4Uq8e\n"
-      + "/aQ0OfciFmj55s6mx5eUdy5lQqfoekE=\n"
+      + "MIICODCCAd6gAwIBAgIUdHPCVUXJdfWEUg5ZBshVGSnxIl0wCgYIKoZIzj0EAwIw\n"
+      + "azELMAkGA1UEBhMCdXMxETAPBgNVBAgMCE1pY2hpZ2FuMQwwCgYDVQQKDANITDcx\n"
+      + "EDAOBgNVBAMMB2hsNy5vcmcxEjAQBgNVBAcMCUFubiBBcmJvcjEVMBMGA1UECwwM\n"
+      + "SUcgUHVibGlzaGVyMB4XDTI2MTIwOTA2MDAwOFoXDTQ2MTIwOTA2MDAwOFowazEL\n"
+      + "MAkGA1UEBhMCdXMxETAPBgNVBAgMCE1pY2hpZ2FuMQwwCgYDVQQKDANITDcxEDAO\n"
+      + "BgNVBAMMB2hsNy5vcmcxEjAQBgNVBAcMCUFubiBBcmJvcjEVMBMGA1UECwwMSUcg\n"
+      + "UHVibGlzaGVyMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4Wih7Vo2fWxrM38F\n"
+      + "1BtZYxVOA0/UtD4Y/sEV0eQwAgn5CpJOigakwQShb2qsB0gzhCe/nUawx9hwWHyY\n"
+      + "A2/JKKNgMF4wHQYDVR0OBBYEFGIdHlJyrneUGaSoH9KeAfx7/PA1MB8GA1UdIwQY\n"
+      + "MBaAFGIdHlJyrneUGaSoH9KeAfx7/PA1MAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/\n"
+      + "BAQDAgbAMAoGCCqGSM49BAMCA0gAMEUCICUO3ed5t4/CBxN6kd6Gil37ett24ar6\n"
+      + "OQMEa71W3MxkAiEAjh0nvMn0BjRE+UAwGyjOihsCE+qxBb6jfPJAcD0G2s4=\n"
       + "-----END CERTIFICATE-----";
 
   private static final String DEF_X509_KEY = "-----BEGIN PRIVATE KEY-----\n"
-      + "MIIEwQIBADANBgkqhkiG9w0BAQEFAASCBKswggSnAgEAAoIBAgC9Us8v0UyOy+XW\n"
-      + "LRff29GHQa9axqtDao7azsWnF2/ABdg1g6dOF/0ZkrhLdqJISj8MlSP5VLou67iZ\n"
-      + "IH0RxRMfSA0e/fi9DE8QSzpIOlueeH2M8Q2VesKp3hIkp+xCaGPbc4L0kZVkE6EW\n"
-      + "+TUR7QTs1NkaxtwYvW87gKzn6BL0Yx/5mu1UFWcJ/XtLHkiagtIbSiEXSdsjxviO\n"
-      + "bJM2SaV3taCaayGKVFpU6rPLD/VRart6ZP1CJQ2zlIskEEOnnUKEUuwcFpL7t5FX\n"
-      + "iHVOX0hZ5fsuGYt8EuLwa7giEQvf/PaQbTrTVMOdKH/EGVJI81MfNgzEbrA/CvcG\n"
-      + "/lgG3DM+JwIDAQABAoIBAQ3lKAOwbtgEKwg/IwNxFL3CmmYlMqiuB3ITvvn2hGMp\n"
-      + "iqbS1NKsfA0GcbRILrzzhhEcWRmRmGCdOF00vzkwp6iiFyRxK3JkluDxRIPMlLDa\n"
-      + "0wwnHQIdkm/5NoeuM27kTn/qyG++x6Iitq4C+FwqczQWoyCN+9VtAd7yIL6cj9eT\n"
-      + "9N2qPIH4dAHfbp0gN1yTqTJi/IoIk2nAFs/6CBzjDS8jbr5qdEtX/VRVhVvb4p0k\n"
-      + "ICle9wQ6VMCUM9tEJaPea7NqieJ+z7fFVKGMthFnIKqJ9VHpjpcRHgjH/6HqAvvM\n"
-      + "pnRnWH3pIk9AXJSZ5s5dM4W4pLEXy3OX1Eizud7HSzdRAoGBDgmZRLl3hIJZXAO7\n"
-      + "PN+wTT+J1qg3NcIXJcJvescMLTewWymkpfDISbhHlZYVtqPlkaz6pw3mpaRQRd/k\n"
-      + "IY4gDmNwaxgmJ5LpGk6TGu2emkKr+95Cj2HaiYTRaOz3UVlpnTYvm7UTcNkfzXXe\n"
-      + "mVXyfzJtl8SapVFaZpV5v2QobGfrAoGBDXyrANX2PD7c1NgbmGhhKs2wzpWL6o2s\n"
-      + "0CHYQsAuxsvbO1YZr1e/wuPNtlmHQllIa5y1yRnhUkvjs62Ne2fvjGFFbbGew9WJ\n"
-      + "kuBwGrfCziX9OYtLumSIw1ahodA1rQRpty5KImeCWXOGoTkgrMzlQ7/avlqZk1El\n"
-      + "xED6gbkZpQ+1AoGBAIb/yQMmqEW1Ua2aNRk6KEzAwt2i5VQbRoHdakFcBb7X0zTn\n"
-      + "SIyZGZvgpI/01N2nXCehavEsvwBDO7zDdzc9oQy/Rmar2ES+mQxmnlZa5PSoPVgG\n"
-      + "LBjC+vOQYl60k8vGGe/VLgZJaq3dcfyBlkUSTRD56P+rx5YczUnEPxpmIlxtAoGB\n"
-      + "DMvdX+SiRZULZ7NHs3pNvxP8DnYbk8cqUSvbibHYb+wZrRnLMu+Z1SrZEoutZwlZ\n"
-      + "Sikc3Zp9i9zPRbqEQ7NguJvOCP7++SYQ6teh5ee2oGuw8Dk297nNfTEkGGh5lRhb\n"
-      + "yV7VHgGBzqdq9GtEkk+xs29D91n03q6em69fP1fFejQFAoGBB/k1UBOMCjo+iNPH\n"
-      + "bI+OzUqOy5NL7nd+SqB9FG53VE+w1b8XfCW3Cuf0Vm52AFudtXuAt5aEsezAJsfV\n"
-      + "2XZfr+txSIgRbbFWQ39VccOFjckVzD2egXnFdL5Ac2s9JkAJZHqWU8pppJTVEuPF\n"
-      + "KrYFFnz13zUOg9B7zxatELWn9rNV\n"
+      + "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgHdTw3reiDp3BwHIJ\n"
+      + "ExLXf7tgD4uZ/ONh3F4mq+AzPEShRANCAAThaKHtWjZ9bGszfwXUG1ljFU4DT9S0\n"
+      + "Phj+wRXR5DACCfkKkk6KBqTBBKFvaqwHSDOEJ7+dRrDH2HBYfJgDb8ko\n"
       + "-----END PRIVATE KEY-----";
 
 
@@ -131,6 +102,13 @@ public class PublisherSigner {
   // certificate; 'false': left as the IG has it; anything else: the agent's who - a reference if it
   // looks like one (Type/id, a URL or a URN), otherwise a display
   @Getter @Setter private String agentWho;
+  // the IG parameter signatures-jades: sign as Josh Mandel's JAdES proposal has it (for discussion, not yet in the
+  // specification): a JWS in JSON serialization (application/jose+json), detached, with iat (not sigT) and canon in its
+  // protected header; the lexical-preserving JSON canonicalization (json-lexical: numbers as they are written); and only
+  // Provenances that carry a digital signature left out of what is signed. JOSE signatures, R6 method, JSON only
+  @Getter @Setter private boolean jades;
+
+  public static final String CANON_JSON_LEXICAL = "http://hl7.org/fhir/canonicalization/json-lexical";
   private ValidationOptions validationOptions;
 
   public PublisherSigner(IWorkerContext context, String rootDir, ValidationOptions validationOptions) throws Exception {
@@ -339,15 +317,6 @@ public class PublisherSigner {
    * @param signatureProvenances the signing Provenances in the Bundle (ElementModelUtilities.findSignatures)
    */
   public void signBundleR6(Element bnd, List<Element> signatureProvenances, Element sig, SignatureType sigType) throws Exception {
-    List<Element> entriesToIgnore = new ArrayList<>();
-    for (Element entry : bnd.getChildrenByName("entry")) {
-      Element resource = entry.getNamedChild("resource", false);
-      for (Element p : signatureProvenances) {
-        if (p == resource) {
-          entriesToIgnore.add(entry);
-        }
-      }
-    }
     boolean xml = false;
     String canon = null;
     if (sig.hasChild("targetFormat")) {
@@ -355,11 +324,31 @@ public class PublisherSigner {
       xml = mt.getBase().contains("xml");
       canon = mt.getParams().get("canonicalization");
     }
+    boolean asJades = sigType == SignatureType.JOSE && !xml && (jades || "application/jose+json".equals(sig.getNamedChildValue("sigFormat")));
+    List<Element> entriesToIgnore = new ArrayList<>();
+    for (Element entry : bnd.getChildrenByName("entry")) {
+      Element resource = entry.getNamedChild("resource", false);
+      for (Element p : signatureProvenances) {
+        // the JAdES proposal leaves out only the Provenances that carry a digital signature (this one does: it is being signed)
+        if (p == resource && (!asJades || hasDigitalSignature(p))) {
+          entriesToIgnore.add(entry);
+        }
+      }
+    }
+    // for discussion (not in the specification): a document's patient notes sections are left out of what is signed,
+    // so that the patient can add notes without breaking the signatures - the sections of the Composition itself
+    // (not ones inside another section) with the title "Patient's Comments". The validator leaves them out when it
+    // checks a signature in a Provenance (BundleValidator.patientNotesSections), so the two have to agree
+    entriesToIgnore.addAll(patientNotesSections(bnd));
     if (canon == null) {
       canon = xml ? "http://hl7.org/fhir/canonicalization/xml" : "http://hl7.org/fhir/canonicalization/json";
       if ("document".equals(bnd.getNamedChildValue("type"))) {
         canon += "#document";
       }
+    }
+    if (asJades && canon.startsWith("http://hl7.org/fhir/canonicalization/json") && !canon.startsWith(CANON_JSON_LEXICAL)) {
+      // json -> json-lexical, keeping the variant (#document, #data...)
+      canon = CANON_JSON_LEXICAL + canon.substring("http://hl7.org/fhir/canonicalization/json".length());
     }
     Instant instant = roundToNearestSecond(Instant.now());
     if (xml) {
@@ -368,13 +357,20 @@ public class PublisherSigner {
       sig.setChildValue("targetFormat", "application/fhir+json; canonicalization=\""+canon+"\"");
     }
     String when = DateTimeFormatter.ISO_INSTANT.format(instant);
-    sig.setChildValue("when", when);
-    setWho(sig);
+    if (!asJades) {
+      // (the JAdES proposal's form is R6's: who and when are the Provenance's)
+      sig.setChildValue("when", when);
+      setWho(sig);
+    }
     Element provenance = null;
     for (Element p : signatureProvenances) {
       if (p.getChildrenByName("signature").contains(sig)) {
         provenance = p;
       }
+    }
+    if (provenance != null) {
+      // the time in the signature (sigT) agrees with the Provenance's own: the signing happens now
+      provenance.setChildValue("occurredDateTime", new DateTimeType(when));
     }
     if (provenance != null && !"false".equals(agentWho)) {
       // Signature.who agrees with the Provenance's agent.who: the first agent's, or a new agent's
@@ -408,17 +404,24 @@ public class PublisherSigner {
     ByteArrayOutputStream ba = new ByteArrayOutputStream();
     ParserBase p = Manager.makeParser(context, xml ? FhirFormat.XML : FhirFormat.JSON);
 
+    // an R4/R5 Bundle.signature is part of the document, and is signed: #document leaves out only Bundle.id and Bundle.meta
     if (canon.endsWith("#document")) {
-      p.setCanonicalFilter("Bundle.id", "Bundle.meta", "Bundle.signature");
+      p.setCanonicalFilter("Bundle.id", "Bundle.meta");
     } else {
-      p.setCanonicalFilter("Bundle.signature");
+      p.setCanonicalFilter();
     }
     p.getElementsToIgnore().clear();
     p.getElementsToIgnore().addAll(entriesToIgnore);
+    if (p instanceof org.hl7.fhir.services.elementmodel.JsonParser) {
+      ((org.hl7.fhir.services.elementmodel.JsonParser) p).setLexicalNumbers(canon.startsWith(CANON_JSON_LEXICAL));
+    }
     p.compose(bnd, ba, OutputStyle.CANONICAL, null);
     byte[] toSign = ba.toByteArray();
 
-    if (sigType == SignatureType.JOSE) {
+    if (asJades) {
+      sig.setChildValue("sigFormat", "application/jose+json");
+      sig.setChildValue("data", Base64.encodeBase64String(createJades(toSign, canon, instant, purpose, purposeDesc).getBytes(StandardCharsets.US_ASCII)));
+    } else if (sigType == SignatureType.JOSE) {
       sig.setChildValue("sigFormat", "application/jose");
       sig.setChildValue("data", Base64.encodeBase64String(removePayload(createJWS(toSign, canon, when, purpose, purposeDesc)).getBytes(StandardCharsets.US_ASCII)));
     } else {
@@ -541,6 +544,83 @@ public class PublisherSigner {
       throw new IllegalArgumentException("Unsupported key type: " + publicKey.getAlgorithm());
     }
     return jwk;
+  }
+
+  private static final String PATIENT_NOTES_CODE = "51855-5";
+  private static final String PATIENT_NOTES_TITLE = "Patient's Comments";
+
+  /**
+   * The patient notes sections (LOINC 51855-5) that are left out of what is signed, in a document Bundle's Composition
+   * (its first entry): sections of the Composition itself, with the title "Patient's Comments" (in any case)
+   */
+  private static List<Element> patientNotesSections(Element bundle) {
+    List<Element> res = new ArrayList<>();
+    if (!"document".equals(bundle.getNamedChildValue("type"))) {
+      return res;
+    }
+    List<Element> entries = bundle.getChildrenByName("entry");
+    Element entry = entries.isEmpty() ? null : entries.get(0);
+    Element comp = entry == null ? null : entry.getNamedChild("resource", false);
+    if (comp != null && "Composition".equals(comp.fhirType())) {
+      findPatientNotes(comp, res);
+    }
+    return res;
+  }
+
+  private static void findPatientNotes(Element parent, List<Element> res) {
+    for (Element section : parent.getChildrenByName("section")) {
+      boolean notes = false;
+      Element code = section.getNamedChild("code");
+      if (code != null) {
+        for (Element coding : code.getChildrenByName("coding")) {
+          notes = notes || ("http://loinc.org".equals(coding.getNamedChildValue("system")) && PATIENT_NOTES_CODE.equals(coding.getNamedChildValue("code")));
+        }
+      }
+      if (notes && PATIENT_NOTES_TITLE.equalsIgnoreCase(section.getNamedChildValue("title"))) { // case doesn't matter
+        res.add(section);
+      }
+    }
+  }
+
+  private static boolean hasDigitalSignature(Element provenance) {
+    for (Element s : provenance.getChildrenByName("signature")) {
+      if (Utilities.existsInList(s.getNamedChildValue("sigFormat"), "application/jose", "application/jose+json", "application/pkcs7-signature", "application/xmldsig+xml")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The JAdES proposal's signature: a flattened JWS in JSON serialization, detached ({ protected, signature }), with alg,
+   * kid, x5t#S256, x5c, iat, srCms and canon in its protected header
+   */
+  public String createJades(byte[] canon, String canonMethod, Instant when, String purpose, String purposeDesc) throws JOSEException, CertificateException {
+    JWSHeader.Builder builder = new JWSHeader.Builder(jwsAlgorithm());
+    builder.keyID(jwk.getKeyID());
+    builder.x509CertSHA256Thumbprint(com.nimbusds.jose.util.X509CertUtils.computeSHA256Thumbprint(certificate));
+    List<com.nimbusds.jose.util.Base64> certChain = new ArrayList<>();
+    certChain.add(com.nimbusds.jose.util.Base64.encode(certificate.getEncoded()));
+    builder.x509CertChain(certChain);
+    builder.customParam(DigitalSignatureSupport.JWT_HEADER_IAT, when.getEpochSecond());
+    if (purpose != null) {
+      builder.customParam(DigitalSignatureSupport.JWT_HEADER_SRCMS, makeSrCMS(purpose, purposeDesc));
+    }
+    builder.customParam("canon", canonMethod);
+    JWSHeader header = builder.build();
+    Payload payload = new Payload(Base64URL.encode(canon));
+    String compact;
+    if (edPrivateKey != null) {
+      compact = signEd25519(header, payload);
+    } else {
+      JWSObject jwsObject = new JWSObject(header, payload);
+      JWSSigner signer = "RSA".equals(jwk.getKeyType().toString()) ? new RSASSASigner(jwk.toRSAKey()) : new ECDSASigner(jwk.toECKey());
+      jwsObject.sign(signer);
+      compact = jwsObject.serialize();
+    }
+    String[] parts = compact.split("\\.", -1);
+    // base64url has no characters that need escaping in JSON
+    return "{\"protected\":\"" + parts[0] + "\",\"signature\":\"" + parts[2] + "\"}";
   }
 
   public String createJWS(byte[] canon, Object canonMethod, String when, String purpose, String purposeDesc) throws JOSEException, ParseException, CertificateException {

@@ -343,11 +343,13 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       logMessage("Generate HTML Outputs");
       // the resources don't change while the html is generated, so what they use only needs to be worked out once
       pf.sdUsageCache = new IdentityHashMap<>();
+      int htmlReplayed = 0;
       try {
         for (FetchedFile f : pf.changeList) {
           f.start("generate2");
           try {
             if (pf.rapido != null && !settings.isGenerationOff() && pf.rapido.canReplay(f, RapidoTracker.PHASE_HTML)) {
+              htmlReplayed++;
               replayGeneration(f, RapidoTracker.PHASE_HTML);
               convertForRendering(f);
               redoRenderingChanges(f);
@@ -366,6 +368,9 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         }
       } finally {
         pf.sdUsageCache = null;
+      }
+      if (pf.rapido != null && !pf.rapido.isCompleteBuild()) {
+        log("Rapido Mode: reused the html of "+htmlReplayed+" of "+pf.changeList.size()+" files");
       }
 
       logMessage("Generate Spreadsheets");
@@ -440,7 +445,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
       for (String s : pf.profileTestCases) {
         logMessage("Running Profile Tests Cases in "+s);
-        new ProfileTestCaseExecutor(pf.rootDir, pf.context, pf.validator, pf.fileList).execute(s);
+        new ProfileTestCaseExecutor(pf.rootDir, pf.context, pf.validator, pf.validatorSettings, pf.validatorSession, pf.fileList).execute(s);
       }
       if (!pf.changeList.isEmpty()) {
         if (isNewML()) {
@@ -1301,9 +1306,20 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
   private void generateHtmlOutputsInner(FetchedFile f, boolean regen, DBBuilder db, String lang, RenderingContext lrc)
           throws IOException, FileNotFoundException, Exception, Error {
+    try {
+      generateHtmlOutputsForResources(f, regen, db, lang, lrc);
+    } finally {
+      stopReportingRenderingProblems();
+    }
+  }
+
+  private void generateHtmlOutputsForResources(FetchedFile f, boolean regen, DBBuilder db, String lang, RenderingContext lrc)
+          throws IOException, FileNotFoundException, Exception, Error {
     lrc = lrc.copy(true); // whatever happens in here shouldn't alter the settings on the base RenderingContext
     saveFileOutputs(f, lang);
     for (FetchedResource r : f.getResources()) {
+      reportRenderingProblems(f, r);
+      lrc.setProblemListener(this.pf.rc.getProblemListener()); // it's a copy made before the listener was set
 
       logDebugMessage(LogCategory.PROGRESS, "Produce outputs for "+r.fhirType()+"/"+r.getId());
       Map<String, String> vars = makeVars(r);
@@ -2239,12 +2255,19 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         if (exp.getValueset() != null) {
           // the tx cache holds on to this expansion, so it's rendered from a copy
           ValueSet expansion = exp.getValueset().copy(Base.COPY_ALL);
-          if (pf.savingExpansions) {
-            this.pf.expansions.add(expansion);
-          }
-          RenderingContext elrc = lrc.withUniqueLocalPrefix("x").withMode(RenderingContext.ResourceRendererMode.END_USER);
           expansion.setCompose(null);
           expansion.setText(null);
+          if (pf.savingExpansions) {
+            // what goes in expansions.xml/json is a resource, so its narrative is generated as narrative for a
+            // resource, not as the page is: no copy buttons or anything else that's only valid in the IG's pages
+            ValueSet saved = expansion.copy(Base.COPY_ALL);
+            RenderingContext slrc = lrc.copy(false);
+            slrc.setMode(RenderingContext.ResourceRendererMode.END_USER);
+            slrc.setRules(RenderingContext.GenerationRules.VALID_RESOURCE);
+            pf.rendererFactory.factory(saved, slrc).renderResource(ResourceWrapper.forResource(slrc, saved));
+            this.pf.expansions.add(saved);
+          }
+          RenderingContext elrc = lrc.withUniqueLocalPrefix("x").withMode(RenderingContext.ResourceRendererMode.END_USER);
           pf.rendererFactory.factory(expansion, elrc).renderResource(ResourceWrapper.forResource(elrc, expansion));
           String html = new XhtmlComposer(XhtmlComposer.XML).compose(expansion.getText().getDiv());
           fragment("ValueSet-"+prefixForContainer+vs.getId()+"-expansion", html, f.getOutputNames(), r, vars, null, start, "expansion", "ValueSet", lang);
@@ -2625,7 +2648,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
    * Rapido: the file's outputs from the last build are still in the temp folder. Do what generating them would have
    * done to the rest of the build
    */
-  private void replayGeneration(FetchedFile f, String phase) throws IOException {
+  void replayGeneration(FetchedFile f, String phase) throws IOException {
     RapidoTracker.Journal j = pf.rapido.replay(f, phase);
     f.getOutputNames().addAll(j.outputs);
     for (String s : j.allOutputs) {
@@ -2660,6 +2683,40 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         pf.fragmentUses.put(j.fragUseKeys.get(i), frag);
       }
       frag.record(j.fragUseNumbers.get(i)[0], j.fragUseNumbers.get(i)[1]);
+    }
+    redoElementMaps(f, j.elementMaps);
+    pf.rapido.redoAnchors(j);
+  }
+
+  /**
+   * Rapido: the first look up of a profile in the shared element map cache updates the urls in the markdown of that
+   * profile's snapshot elements (see RapidoTracker.ElementMapCache). Do the look ups the file's rendering did, so that
+   * the profiles it used come out as they do from a complete build: the combined package has them. Only look ups
+   * that found the profile are recorded, so one that fails now didn't fail when the file was rendered: it's reported
+   * against the file, as rendering it would report it
+   */
+  private void redoElementMaps(FetchedFile f, List<String> urls) {
+    StructureDefinition src = null;
+    for (FetchedResource r : f.getResources()) {
+      if (r.getResource() instanceof StructureDefinition sd) {
+        src = sd;
+        break;
+      }
+    }
+    org.hl7.fhir.services.renderers.StructureDefinitionRenderer sdr = null;
+    for (String url : urls) {
+      if (!pf.sdMapCache.containsKey(url)) {
+        if (sdr == null) {
+          sdr = new org.hl7.fhir.services.renderers.StructureDefinitionRenderer(pf.rc.copy(true));
+          sdr.setSdMapCache(pf.sdMapCache);
+        }
+        try {
+          sdr.getElementById(url, "", src);
+        } catch (Exception e) {
+          log("Exception looking up the profile "+url+" for "+f.getName()+": "+e.getMessage());
+          f.getErrors().add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.EXCEPTION, "StructureDefinition", "Error Rendering Resource: looking up the profile "+url+": "+e.getMessage(), ValidationMessage.IssueSeverity.ERROR));
+        }
+      }
     }
   }
 
@@ -5873,7 +5930,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       if (pcr != null && pcr.hasStatus())
         item.add("status", pcr.getStatus().toCode());
       if (cr.hasPurpose())
-        item.add("purpose", ProfileUtilities.processRelativeUrls(cr.getPurpose(), "", pf.igpkp.specPath(), pf.context.getResourceNames(), pf.specMaps.get(0).listTargets(), pageTargets(), false));
+        item.add("purpose", pf.rc.getProfileUtilities().processRelativeUrls(cr.getPurpose(), "", pf.igpkp.specPath(), pf.context.getResourceNames(), pageTargets(), false));
 
       if (cr.hasCopyright()) {
         item.add("copyright", cr.getCopyright());
@@ -7448,6 +7505,9 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
   private String processRefTag(DBBuilder db, String src, FetchedFile f) throws IOException {
     StringPair ref = processReferenceTag(src);
     if (ref == null) {
+      if (!f.getStatedPath().contains(File.separator+"template"+File.separator)) { // the IG's author can't fix the template's files
+        reportUnresolvedLink(f, f.getName(), src);
+      }
       // use [[~[ so we don't get stuck in a loop
       return "[[~["+src+"]]]";
     } else if (ref.getValue() == null) {
@@ -8229,14 +8289,14 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 //      }
 
     if (e.getChildren("purpose").size() == 1) {
-      item.add("purpose", ProfileUtilities.processRelativeUrls(e.getNamedChildValueSingle("purpose"), "", pf.igpkp.specPath(), pf.context.getResourceNames(), pf.specMaps.get(0).listTargets(), pageTargets(), false));
+      item.add("purpose", pf.rc.getProfileUtilities().processRelativeUrls(e.getNamedChildValueSingle("purpose"), "", pf.igpkp.specPath(), pf.context.getResourceNames(), pageTargets(), false));
 //        addTranslationsToJson(item, "purpose", e.getNamedChild("purpose"), false);
     }
     if (e.getChildren("status").size() == 1) {
       item.add("status", e.getNamedChildValueSingle("status"));
     }
     if (e.getChildren("copyright").size() == 1) {
-      item.add("copyright", ProfileUtilities.processRelativeUrls(e.getNamedChildValueSingle("copyright"), "", pf.igpkp.specPath(), pf.context.getResourceNames(), pf.specMaps.get(0).listTargets(), pageTargets(), false));
+      item.add("copyright", pf.rc.getProfileUtilities().processRelativeUrls(e.getNamedChildValueSingle("copyright"), "", pf.igpkp.specPath(), pf.context.getResourceNames(), pageTargets(), false));
 //        addTranslationsToJson(item, "description", e.getNamedChild("description"), false);
     }
 
@@ -8417,7 +8477,14 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
             case "Kosovo":
               pf.countryCodeFor2Letter.put(c.getCode(), "XKX");
               pf.shortCountryCode.put("XKX", c.getCode());
+              pf.countryNameForCode.put("XKX", c.getDisplay());
               code = null;
+              break;
+            case "European Union":
+              // a reserved code that has no 3-character code, so it stands for itself
+              code = c.getCode();
+              pf.countryNameForCode.put(code, c.getDisplay());
+              break;
             case "Korea, Democratic People''s Republic of":
               code = "Korea, Democratic People's Republic of";
               break;
@@ -8443,7 +8510,9 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
               code = null; // There won't be mappings for these
               break;
             default:
-              log("Unable to find 3-character code having same country code as ISO 2-char code " + c.getCode() + " - " + c.getDisplay());
+              // withdrawn countries (Burma, USSR...) are inactive, and only have a 2-character code
+              if (!c.getInactive())
+                log("Unable to find 3-character code having same country code as ISO 2-char code " + c.getCode() + " - " + c.getDisplay());
           }
         }
         if (code != null) {

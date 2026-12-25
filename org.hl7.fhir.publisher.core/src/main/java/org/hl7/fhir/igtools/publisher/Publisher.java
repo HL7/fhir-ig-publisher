@@ -1918,7 +1918,7 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
       self.settings.setPackagesFolder(CliParams.getNamedParam(args, "-packages"));
 
       if (CliParams.hasNamedParam(args, "-force-language")) {
-        self.setForcedLanguage(CliParams.getNamedParam(args, "-force-language"));
+        self.settings.setForcedLanguage(Locale.forLanguageTag(CliParams.getNamedParam(args, "-force-language")));
       }
 
       if (CliParams.hasNamedParam(args, "-simplifier")) {
@@ -2041,10 +2041,6 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
         LogbackUtilities.setLogToFileAndConsole(logLevel, logFile);
       }
     }
-  }
-
-  private void setForcedLanguage(String language) {
-    this.pf.forcedLanguage = Locale.forLanguageTag(language);
   }
 
   public static String getAbsoluteConfigFilePath(String configFilePath) throws IOException {

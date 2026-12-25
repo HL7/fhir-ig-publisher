@@ -21,11 +21,27 @@ runs:
         for d in ./artifacts/*; do
          IG_NAME=$(basename $d)
          echo $IG_NAME
-         cp $d/qa.compare.${{ inputs.actual-ref }}.txt ./all-igs/${{ inputs.actual-ref }}/$IG_NAME.qa.compare.txt
-         cp $d/qa.compare.${{ inputs.expected-ref }}.txt ./all-igs/${{ inputs.expected-ref }}/$IG_NAME.qa.compare.txt
+         # an IG whose QA job failed outright has only the other version's file
+         for r in "${{ inputs.actual-ref }}" "${{ inputs.expected-ref }}"; do
+           if [ -f "$d/qa.compare.$r.txt" ]; then
+             cp "$d/qa.compare.$r.txt" "./all-igs/$r/$IG_NAME.qa.compare.txt"
+           else
+             echo "::warning::No QA for $IG_NAME with IG Publisher $r"
+           fi
+         done
         done
       shell: bash
     - uses: actions/upload-artifact@v4
       with:
         name: all-igs
         path: ${{ github.workspace }}/all-igs
+    - name: Check that the IG Publisher didn't crash
+      # a difference in the QA doesn't fail the run (see delta.yml), but a crash does: those IGs weren't built
+      run: |
+        CRASHED=$(grep -rlF 'IG Publish step failed: Exception in thread "main"' ./all-igs || true)
+        if [ -n "$CRASHED" ]; then
+          echo "$CRASHED" | while read -r f; do echo "$f: $(cat "$f")"; done
+          echo "::error::The IG Publisher crashed in $(echo "$CRASHED" | wc -l | tr -d ' ') of the IG builds: see the list in this step's log"
+          exit 1
+        fi
+      shell: bash

@@ -26,6 +26,7 @@ import org.hl7.fhir.utilities.UserDataNames;
 import org.hl7.fhir.utilities.*;
 import org.hl7.fhir.utilities.filesystem.CSFile;
 import org.hl7.fhir.utilities.i18n.RegionToLocaleMapper;
+import org.hl7.fhir.utilities.i18n.RenderingI18nContext;
 import org.hl7.fhir.utilities.json.model.JsonArray;
 import org.hl7.fhir.utilities.json.model.JsonObject;
 import org.hl7.fhir.utilities.json.model.JsonPrimitive;
@@ -52,7 +53,6 @@ public class PublisherBase implements ILoggingService {
   @Getter @Setter public PublisherFields pf;
   @Getter final public PublisherSettings settings;
 
-
   public PublisherBase() {
     settings = new PublisherSettings();
   }
@@ -77,6 +77,38 @@ public class PublisherBase implements ILoggingService {
   protected static String nowAsDate(Calendar cal) {
     DateFormat df = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", new Locale("en", "US"));
     return df.format(cal.getTime());
+  }
+
+  /**
+   * While one of the IG's own resources is being rendered, problems the renderers find in the content go in the QA
+   * for that resource. Contexts copied from these ones report to the same place. Anything that makes its own rendering
+   * context (e.g. the comparison with previous versions) doesn't report them.
+   *
+   * Always followed by stopReportingRenderingProblems() in a finally
+   */
+  protected void reportRenderingProblems(FetchedFile f, FetchedResource r) {
+    setRenderingProblemListener(link -> reportUnresolvedLink(f, r.fhirType()+"/"+r.getId(), link));
+  }
+
+  /** a [[[link]]] in a resource or a page that couldn't be resolved */
+  protected void reportUnresolvedLink(FetchedFile f, String path, String link) {
+    ValidationMessage vm = new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.NOTFOUND, path,
+      pf.rc.formatPhrase(RenderingI18nContext.DATA_REND_MKDWN_LNK, link), ValidationMessage.IssueSeverity.WARNING);
+    // the same content is processed several times (narrative, fragments, languages)
+    if (!f.getErrors().contains(vm)) {
+      f.getErrors().add(vm);
+    }
+  }
+
+  protected void stopReportingRenderingProblems() {
+    setRenderingProblemListener(null);
+  }
+
+  private void setRenderingProblemListener(RenderingContext.IRenderingProblemListener listener) {
+    pf.rc.setProblemListener(listener);
+    for (RenderingContext lrc : pf.rcLangs.langValues()) {
+      lrc.setProblemListener(listener);
+    }
   }
 
   protected boolean isAdditionalResource(FetchedResource r) {
@@ -598,17 +630,17 @@ public class PublisherBase implements ILoggingService {
 
   protected Locale inferDefaultNarrativeLang(final boolean logDecision) {
     if (logDecision) {
-      logDebugMessage(LogCategory.INIT, "-force-language="+ pf.forcedLanguage
+      logDebugMessage(LogCategory.INIT, "-force-language="+ settings.getForcedLanguage()
               + " defaultTranslationLang="+ pf.defaultTranslationLang
               + (pf.sourceIg == null ? "" : " sourceIg.language="+ pf.sourceIg.getLanguage()
               + " sourceIg.jurisdiction="+ pf.sourceIg.getJurisdictionFirstRep().getCodingFirstRep().getCode())
       );
     }
-    if (pf.forcedLanguage != null) {
+    if (settings.getForcedLanguage() != null) {
       if (logDecision) {
-        logMessage("Using " + pf.forcedLanguage + " as the default narrative language. (-force-language has been set)");
+        logMessage("Using " + settings.getForcedLanguage() + " as the default narrative language. (-force-language has been set)");
       }
-      return pf.forcedLanguage;
+      return settings.getForcedLanguage();
     }
     if (pf.defaultTranslationLang != null) {
       if (logDecision) {
@@ -775,7 +807,9 @@ public class PublisherBase implements ILoggingService {
                 utils = new ProfileUtilities(this.pf.context, null, this.pf.igpkp);
                 utils.setXver(this.pf.context.getXVer());
                 utils.setForPublication(true);
-                utils.setMasterSourceFileNames(this.pf.specMaps.get(0).getTargets());
+                for (SpecMapManager map : this.pf.specMaps) {
+                  utils.getTargetPageSets().add(map.asTargetPageSet());
+                }
                 utils.setLocalFileNames(pageTargets());
                 if (VersionUtilities.isR4Plus(this.pf.version)) {
                   utils.setNewSlicingProcessing(true);
@@ -837,6 +871,9 @@ public class PublisherBase implements ILoggingService {
           changed = true;
           sd.getDifferential().getElementList().add(0, new ElementDefinition().setPath(p == null ? sd.getType() : p.substring(0, p.indexOf("."))));
         }
+        for (SpecMapManager map : this.pf.specMaps) {
+          utils.getTargetPageSets().add(map.asTargetPageSet());
+        }
         utils.setDefWebRoot(this.pf.igpkp.getCanonical());
         try {
           if (base.getUserString(UserDataNames.render_webroot) != null) {
@@ -871,6 +908,7 @@ public class PublisherBase implements ILoggingService {
     logDebugMessage(LogCategory.CONTEXT, "Context.See "+sd.getUrl());
     this.pf.context.cacheResourceFromPackage(sd, this.pf.packageInfo);
   }
+
 
   protected boolean checkCanonicalsForVersions(FetchedFile f, CanonicalResource bc, boolean snapshotMode) {
     boolean changed = false;
@@ -939,7 +977,7 @@ public class PublisherBase implements ILoggingService {
         return true;
       }
     } else {
-      Map<String, String> lst = PublisherBase.this.pf.validationFetcher.fetchCanonicalResourceVersionMap(null, null, url);
+      Map<String, String> lst = PublisherBase.this.pf.validationFetcher.fetchCanonicalResourceVersionMap(null, url);
       if (lst.size() < 2) {
         return false;
       } else {
@@ -961,11 +999,13 @@ public class PublisherBase implements ILoggingService {
     boolean changed = false;
     int i = 0;
     for (ValueSet.ConceptSetComponent inc : vs.getCompose().getIncludeList()) {
-      changed = checkValueSetVersions(f, inc, "ValueSet.compose.include["+i+"]") || changed;
+      changed = checkValueSetVersionsLatest(f, inc, "ValueSet.compose.include["+i+"]") || changed;
       i++;
     }
+    i = 0;
     for (ValueSet.ConceptSetComponent inc : vs.getCompose().getExcludeList()) {
       changed = checkValueSetVersionsLatest(f, inc, "ValueSet.compose.exclude["+i+"]") || changed;
+      i++;
     }
     return changed;
   }
@@ -990,7 +1030,9 @@ public class PublisherBase implements ILoggingService {
     ProfileUtilities utils = new ProfileUtilities(pf.context, null, pf.igpkp);
     utils.setXver(pf.context.getXVer());
     utils.setForPublication(true);
-    utils.setMasterSourceFileNames(pf.specMaps.get(0).getTargets());
+    for (SpecMapManager map : this.pf.specMaps) {
+      utils.getTargetPageSets().add(map.asTargetPageSet());
+    }
     utils.setLocalFileNames(pageTargets());
     if (VersionUtilities.isR4Plus(pf.version)) {
       utils.setNewSlicingProcessing(true);
@@ -1790,7 +1832,7 @@ public class PublisherBase implements ILoggingService {
           return true;
         }
       } else {
-        Map<String, String> lst = PublisherBase.this.pf.validationFetcher.fetchCanonicalResourceVersionMap(null, null, url);
+        Map<String, String> lst = PublisherBase.this.pf.validationFetcher.fetchCanonicalResourceVersionMap(null, url);
         if (lst.size() < 2) {
           return false;
         } else {

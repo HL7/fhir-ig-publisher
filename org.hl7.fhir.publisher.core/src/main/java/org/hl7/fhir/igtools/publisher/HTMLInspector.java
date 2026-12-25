@@ -380,12 +380,12 @@ public class HTMLInspector {
   }
 
   public List<ValidationMessage> check(String statusMessageDef, Map<String, String> statusMessagesLang) throws IOException {
-    csHandler.setup(this.ig);
     this.statusMessageDef = statusMessageDef;
     this.statusMessagesLang = statusMessagesLang;
     iteration ++;
 
     List<ValidationMessage> messages = new ArrayList<ValidationMessage>();
+    csHandler.setup(this.ig, messages);
 
     log.logDebugMessage(ILoggingService.LogCategory.HTML, "CheckHTML: List files");
     // list new or updated files
@@ -526,8 +526,10 @@ public class HTMLInspector {
         // on the ci-build (and for publication) the browser enforces the script rules too: every page starts with the
         // content security policy, which the template puts there (site.data.fhir.csp)
         if (activeContentStops() && x.getElement("html") != null && !PageScriptPolicy.hasPolicyFirst(x)) {
-          addScriptMessage(messages, s, null, null, "The page doesn't start with the content security policy: the template must put "
-            + "<meta http-equiv=\"Content-Security-Policy\" content=\"{{site.data.fhir.csp}}\"/> first in <head> (see AUTHOR-RULES.md), and a page the IG provides as it is must have "+PageScriptPolicy.CSP_META+" there");
+          addScriptMessage(messages, s, null, null, "The page doesn't start with the content security policy. If the page comes from the template, the template is out of date, or it isn't one that "
+            + "can be used here: use the latest release of a trusted template (the template in ig.ini; the start of the build log says which templates were used, and "
+            + "whether they are trusted). If the IG provides the page as it is, it must have "+PageScriptPolicy.CSP_META+" first in <head>. "
+            + "(For template authors: the template must put <meta http-equiv=\"Content-Security-Policy\" content=\"{{site.data.fhir.csp}}\"/> there, see AUTHOR-RULES.md)");
         }
         // before checkLinks, which changes the tree as it walks
         for (PageScriptPolicy.Violation v : scriptPolicy.check(s, x)) {
@@ -823,7 +825,7 @@ public class HTMLInspector {
       hl7State = null;
       lr = false;
     }
-    LoadedFile lf = new LoadedFile(s, getPath(s, base), f.lastModified(), iteration, hl7State, findExemptionComment(x) || Utilities.existsInList(f.getName(), "searchform.html"), x != null);
+    LoadedFile lf = new LoadedFile(s, getPath(s, base), f.lastModified(), iteration, hl7State, Utilities.existsInList(f.getName(), "searchform.html"), x != null);
     lf.isLangRedirect = lr;
     cache.put(s, lf);
     if (x != null && x.getElement("svg") != null) {
@@ -832,9 +834,6 @@ public class HTMLInspector {
     if (x != null) {
       checkHtmlStructure(s, x, messages);
       listTargets(x, lf.getTargets());
-      if (forHL7 & !isRedirect(x)) {
-        checkTemplatePoints(x, messages, s);
-      }
     } else if (!htmlName) {
       checkNonPageFile(f, messages);
     }
@@ -973,55 +972,6 @@ public class HTMLInspector {
   private String getPath(String s, String base) {
     String t = s.substring(base.length()+1);
     return t.replace("\\", "/");
-  }
-
-  private boolean isRedirect(XhtmlNode x) {
-    return !hasHTTPRedirect(x);
-  }
-
-  private boolean hasHTTPRedirect(XhtmlNode x) {
-    if ("meta".equals(x.getName()) && x.hasAttribute("http-equiv"))
-      return true;
-    for (XhtmlNode c : x.getChildNodes())
-      if (hasHTTPRedirect(c))
-        return true;
-    return false;
-  }
-
-  private void checkTemplatePoints(XhtmlNode x, List<ValidationMessage> messages, String s) {
-    // look for a footer: a div tag with igtool=footer on it
-    XhtmlNode footer = findFooterDiv(x);
-    if (footer == null && !findExemptionComment(x))
-      messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.STRUCTURE, s, "The html must include a div with an attribute igtool=\"footer\" that marks the footer in the template", IssueSeverity.ERROR));
-    else {
-      // look in the footer for: .. nothing yet...
-    }
-  }
-
-  private boolean findExemptionComment(XhtmlNode x) {
-    if (x == null) {
-      return false;
-    }
-    for (XhtmlNode c : x.getChildNodes()) {
-      if (c.getNodeType() == NodeType.Comment && x.getContent() != null && x.getContent().trim().equals("frameset content")) {
-        return true;
-      }
-      if (c.getNodeType() == NodeType.Comment && x.getContent() != null && x.getContent().trim().equals("no-publish-box-ok")) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private XhtmlNode findFooterDiv(XhtmlNode x) {
-    if (x.getNodeType() == NodeType.Element && "footer".equals(x.getAttribute("igtool")))
-      return x;
-    for (XhtmlNode c : x.getChildNodes()) {
-      XhtmlNode n = findFooterDiv(c);
-      if (n != null)
-        return n;
-    }
-    return null;
   }
 
   private boolean findStatusBarComment(XhtmlNode x) {
@@ -1496,7 +1446,7 @@ public class HTMLInspector {
     return true;
   }
 
-  /** a redirect page (meta http-equiv=refresh) - note that hasHTTPRedirect is true for any meta http-equiv, including Content-Type */
+  /** a redirect page (meta http-equiv=refresh) */
   private boolean hasMetaRefresh(XhtmlNode x) {
     if ("meta".equals(x.getName()) && "refresh".equalsIgnoreCase(x.getAttribute("http-equiv"))) {
       return true;
@@ -1715,7 +1665,8 @@ public class HTMLInspector {
         referencesValidatorPack = true;
       }
     }
-    if (x.getNodeType() == NodeType.Text) {
+    // not the content of a script or style: code like "function(c)" isn't a use of (C)
+    if (x.getNodeType() == NodeType.Text && !(parent != null && Utilities.existsInList(parent.getName(), "script", "style"))) {
       String tx = x.allText().toUpperCase();
       if (tx.contains("©") || tx.contains("®") || tx.contains("(R)") || tx.contains("(TM)") || tx.contains("(C)") ) {
         noteCopyrightUse(parent == null ? tx : null, parent, FileUtilities.getRelativePath(rootFolder, lf.filename));
