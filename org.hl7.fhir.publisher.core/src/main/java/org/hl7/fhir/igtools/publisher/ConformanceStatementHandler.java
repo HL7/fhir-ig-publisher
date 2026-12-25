@@ -252,7 +252,8 @@ class ConformanceStatementHandler {
   }
 
   public void generateRequirementsInstance(List<ValidationMessage> messages) throws IOException {
-    if (messages.isEmpty())
+    Map<String, ConformanceClause> primaryClauses = languageClauses.get(defaultLang);
+    if (primaryClauses == null || primaryClauses.isEmpty())
       return;
     String reqUrl = this.rootUrl + "Requirements/fromNarrative";
     Requirements req = context.fetchResource(Requirements.class, reqUrl, VersionResolutionRules.defaultRule());
@@ -289,9 +290,7 @@ class ConformanceStatementHandler {
       }
     }
     
-    Map<String, ConformanceClause> primaryClauses = languageClauses.get(defaultLang);
-    List<String> keyList = new ArrayList<>();
-    keyList.addAll(primaryClauses != null ? primaryClauses.keySet() : Collections.emptyList());
+    List<String> keyList = new ArrayList<>(primaryClauses.keySet());
     Collections.sort(keyList, new NaturalOrderComparator<String>());
     for (String key: keyList) {
       Requirements.RequirementsStatementComponent newComp;
