@@ -54,7 +54,6 @@ public class PublisherFields {
     @Getter private Calendar execTime = Calendar.getInstance();
 
 
-    Locale forcedLanguage;
     String igPack = "";
     boolean appendTrailingSlashInDataFile;
     boolean newIg = false;
