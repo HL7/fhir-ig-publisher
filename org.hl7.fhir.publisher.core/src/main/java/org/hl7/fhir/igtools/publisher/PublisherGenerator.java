@@ -448,12 +448,14 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         new ProfileTestCaseExecutor(pf.rootDir, pf.context, pf.validator, pf.validatorSettings, pf.validatorSession, pf.fileList).execute(s);
       }
       if (!pf.changeList.isEmpty()) {
+        ValueSet languages = pf.context.fetchResource(ValueSet.class, "http://hl7.org/fhir/ValueSet/languages");
+        JsonArray languageMetadata = generateLanguageMetadata(allLangs(), loadLanguagesCsv(), languages);
         if (isNewML()) {
           for (String l : allLangs()) {
-            generateSummaryOutputsAfter(l, pf.rcLangs.get(l));
+            generateSummaryOutputsAfter(l, pf.rcLangs.get(l), languageMetadata);
           }
         } else {
-          generateSummaryOutputsAfter(null, pf.rc);
+          generateSummaryOutputsAfter(null, pf.rc, languageMetadata);
         }
       }
       pf.template.rapidoSummary();
@@ -3890,7 +3892,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
   }
 
-  private void generateSummaryOutputsAfter(String lang, RenderingContext rc) throws Exception {
+  private void generateSummaryOutputsAfter(String lang, RenderingContext rc, JsonArray languageMetadata) throws Exception {
     log("Generating Summary Outputs"+(lang == null?"": " ("+lang+")"));
     generateResourceReferences(lang);
 
@@ -4242,72 +4244,106 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     }
     data.add("hasTranslations", pf.hasTranslations);
     data.add("defLang", pf.defaultTranslationLang);
-    JsonArray langs = new JsonArray();
-    data.add("langs", langs);
-    Map<String, Map<String, String>> langDisplays = loadLanguagesCsv();
-    ValueSet vs = pf.context.fetchResource(ValueSet.class, "http://hl7.org/fhir/ValueSet/languages");
-    Pattern RtlLocalesRe = Pattern.compile("^(ar|dv|he|iw|fa|nqo|ps|sd|ug|ur|yi|.*[-_](Arab|Hebr|Thaa|Nkoo|Tfng))(?!.*[-_](Latn|Cyrl)($|-|_))($|-|_)");
-    for (String code : allLangs()) {
-      JsonObject lu = new JsonObject();
-      langs.add(lu);
-      lu.add("code", code);
-      lu.add("rtl", RtlLocalesRe.matcher(code).find());
-    }
-    for (String code : allLangs()) {
-      String disp = null;
-      if (langDisplays.containsKey(code)) {
-        disp = langDisplays.get(code).get("en");
-      }
-      if (disp == null && vs != null) {
-        ValueSet.ConceptReferenceComponent cc = getConceptReference(vs, "urn:ietf:bcp:47", code);
-        if (cc != null) {
-          disp = cc.getDisplay();
-        }
-      }
-      if (disp == null) {
-        disp = getLangDesc(code, null);
-      }
-
-      for (String code2 : allLangs()) {
-        String disp2 = null;
-        if (langDisplays.containsKey(code)) {
-          disp2 = langDisplays.get(code).get(code2);
-        }
-        if (disp2 == null && vs != null) {
-          ValueSet.ConceptReferenceComponent cc = getConceptReference(vs, "urn:ietf:bcp:47", code);
-          ValueSet.ConceptReferenceDesignationComponent dd = null;
-          for (ValueSet.ConceptReferenceDesignationComponent t : cc.getDesignationList()) {
-            if (code2.equals(t.getLanguage())) {
-              dd = t;
-            }
-          }
-          if (dd != null) {
-            disp2 = dd.getValue();
-          }
-        }
-        if (code2.equals(code)) {
-          JsonObject lu = null;
-          for (JsonObject t : langs.asJsonObjects()) {
-            if (code2.equals(t.asString("code"))) {
-              lu = t;
-            }
-          }
-          lu.add("display", disp2);
-        }
-        JsonObject lu = null;
-        for (JsonObject t : langs.asJsonObjects()) {
-          if (code2.equals(t.asString("code"))) {
-            lu = t;
-          }
-        }
-        if (disp2 != null) {
-          lu.add("display-"+code, disp2);
-        }
-      }
-    }
+    data.add("langs", languageMetadata);
 
     json = org.hl7.fhir.utilities.json.parser.JsonParser.compose(data, true);
     FileUtilities.stringToFile(json, Utilities.path(pf.tempDir, "_data", "languages.json"));
+  }
+
+  // CSV columns identify the display language; rows identify the language being named.
+  JsonArray generateLanguageMetadata(List<String> codes, Map<String, Map<String, String>> langDisplays, ValueSet vs) throws IOException {
+    JsonArray langs = new JsonArray();
+    Map<String, Map<String, String>> supplementDisplays = languageSupplementDisplays(codes);
+    Pattern rtlLocales = Pattern.compile("^(ar|dv|he|iw|fa|nqo|ps|sd|ug|ur|yi|.*[-_](Arab|Hebr|Thaa|Nkoo|Tfng))(?!.*[-_](Latn|Cyrl)($|-|_))($|-|_)");
+    for (String code : codes) {
+      JsonObject language = new JsonObject();
+      langs.add(language);
+      language.add("code", code);
+      language.add("rtl", rtlLocales.matcher(code).find());
+      ValueSet.ConceptReferenceComponent concept = vs == null ? null : getConceptReference(vs, "urn:ietf:bcp:47", code);
+      String englishDisplay = langDisplays.containsKey("en") ? langDisplays.get("en").get(code) : null;
+      if (Utilities.noString(englishDisplay) && concept != null) {
+        englishDisplay = concept.getDisplay();
+      }
+      if (Utilities.noString(englishDisplay)) {
+        englishDisplay = getLangDesc(code, null);
+      }
+
+      String nativeDisplay = null;
+      for (String displayLanguage : codes) {
+        String display = langDisplays.containsKey(displayLanguage) ? langDisplays.get(displayLanguage).get(code) : null;
+        if (Utilities.noString(display) && concept != null) {
+          for (ValueSet.ConceptReferenceDesignationComponent designation : concept.getDesignationList()) {
+            if (displayLanguage.equals(designation.getLanguage()) && designation.hasValue()) {
+              display = designation.getValue();
+              break;
+            }
+          }
+        }
+        if (Utilities.noString(display)) {
+          display = supplementDisplays.getOrDefault(displayLanguage, Collections.emptyMap()).get(code);
+        }
+        if (!Utilities.noString(display)) {
+          language.add("display-" + displayLanguage, display);
+          if (displayLanguage.equals(code)) {
+            nativeDisplay = display;
+          }
+        }
+      }
+      if (Utilities.noString(nativeDisplay)) {
+        Locale locale = Locale.forLanguageTag(code);
+        String localeDisplay = locale.getDisplayName(locale);
+        // Unknown locale codes are returned unchanged by Java; prefer the registry's description.
+        if (!Utilities.noString(localeDisplay) && !code.equalsIgnoreCase(localeDisplay)) {
+          nativeDisplay = localeDisplay;
+        }
+      }
+      if (Utilities.noString(nativeDisplay)) {
+        nativeDisplay = Utilities.noString(englishDisplay) ? code : englishDisplay;
+      }
+      language.add("display", nativeDisplay);
+    }
+    return langs;
+  }
+
+  // BCP 47 is external: a supplement can supply its designations even when no base
+  // CodeSystem is loaded. Read the local context only; language navigation must work offline.
+  private Map<String, Map<String, String>> languageSupplementDisplays(List<String> codes) {
+    Map<String, Map<String, String>> displays = new HashMap<>();
+    if (pf.context == null) {
+      return displays;
+    }
+    Map<String, CodeSystem> latest = new TreeMap<>();
+    for (CodeSystem supplement : pf.context.fetchSupplementsFor("urn:ietf:bcp:47", null)) {
+      // There is no BCP 47 version attached to this metadata: do not apply version-specific packs.
+      if (supplement.hasUrl() && supplement.getContent() == Enumerations.CodeSystemContentMode.SUPPLEMENT
+          && "urn:ietf:bcp:47".equals(supplement.getSupplements())) {
+        CodeSystem previous = latest.get(supplement.getUrl());
+        if (previous == null || VersionUtilities.compareVersionsGeneral(supplement.getVersion(), previous.getVersion()) > 0) {
+          latest.put(supplement.getUrl(), supplement);
+        }
+      }
+    }
+    for (CodeSystem supplement : latest.values()) {
+      if (!CodeSystemUtilities.isGlobalSupplement(supplement)) {
+        continue;
+      }
+      for (String code : codes) {
+        CodeSystem.ConceptDefinitionComponent concept = CodeSystemUtilities.findCode(supplement.getConceptList(), code);
+        if (concept == null) {
+          continue;
+        }
+        for (CodeSystem.ConceptDefinitionDesignationComponent designation : concept.getDesignationList()) {
+          if (codes.contains(designation.getLanguage()) && !Utilities.noString(designation.getValue())
+              && (!designation.hasUse() || ("http://terminology.hl7.org/CodeSystem/designation-usage".equals(designation.getUse().getSystem())
+                  && "display".equals(designation.getUse().getCode())))) {
+            // Canonical URL order makes conflicts between distinct packs deterministic.
+            displays.computeIfAbsent(designation.getLanguage(), key -> new HashMap<>()).putIfAbsent(code, designation.getValue());
+          }
+        }
+      }
+    }
+    return displays;
   }
 
   public ValueSet.ConceptReferenceComponent getConceptReference(ValueSet vs, String system, String code) {
