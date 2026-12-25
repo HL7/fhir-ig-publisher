@@ -121,10 +121,10 @@ jobs:
 
   diff-cached-qa:
     name: Verify QA is the same
-    needs: [ find-latest-release-ref, load-ig-list, generate-and-cache-qa]
+    needs: [ find-latest-release-ref, load-ig-list, build-ig-publisher-jars, generate-and-cache-qa]
     # a QA job that fails outright (an IG build that fails still gives a QA file) shouldn't stop the other IGs being
-    # compared: only that IG's diff fails
-    if: ${{ !cancelled() }}
+    # compared: only that IG's diff fails. But if the IG publisher itself didn't build, there's no QA to compare
+    if: ${{ !cancelled() && needs.build-ig-publisher-jars.result == 'success' }}
     runs-on: ubuntu-latest
     continue-on-error: true
     strategy:

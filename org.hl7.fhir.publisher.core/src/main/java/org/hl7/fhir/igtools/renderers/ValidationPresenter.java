@@ -64,6 +64,7 @@ import org.hl7.fhir.standalone.terminology.client.TerminologyClientContext.Termi
 import org.hl7.fhir.standalone.terminology.client.TerminologyClientManager;
 import org.hl7.fhir.standalone.terminology.client.TerminologyClientManager.InternalLogEvent;
 import org.hl7.fhir.model.utilities.OperationOutcomeUtilities;
+import org.hl7.fhir.utilities.http.ManagedWebAccess;
 import org.hl7.fhir.utilities.*;
 import org.hl7.fhir.utilities.i18n.I18nConstants;
 import org.hl7.fhir.utilities.validation.ValidationMessage;
@@ -645,8 +646,9 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
       TerminologyClientContext master = txServers.getServerList().get(0);
       x.h2().tx("Primary Server: "+master.getAddress());
       genServerReport(x, master);
-      for (String s : Utilities.sorted(txServers.getServerMap().keySet())) {
-        TerminologyClientContext t = txServers.getServerMap().get(s);
+      Map<String, TerminologyClientContext> servers = txServers.getServerMap();
+      for (String s : Utilities.sorted(servers.keySet())) {
+        TerminologyClientContext t = servers.get(s);
         if (t != master) {
           x.h2().tx("Server: "+t.getAddress());
           genServerReport(x, t);          
@@ -1864,8 +1866,11 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
   }
 
   private String getServer(String server) {
-    if (txServers.getServerMap().containsKey(server)) {
-      return txServers.getServerMap().get(server).getClient().getAddress();
+    Map<String, TerminologyClientContext> servers = txServers.getServerMap();
+    // the manager keeps a server under its https address (when that's what it uses)
+    TerminologyClientContext tc = servers.containsKey(server) ? servers.get(server) : servers.get(ManagedWebAccess.makeSecureRef(server));
+    if (tc != null) {
+      return tc.getClient().getAddress();
     } else if (Utilities.noString(server)) {
       return "server";
     } else {

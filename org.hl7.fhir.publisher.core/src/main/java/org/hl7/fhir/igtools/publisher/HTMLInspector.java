@@ -324,6 +324,8 @@ public class HTMLInspector {
   private ConformanceStatementHandler csHandler;
   private Set<String> comparisonFiles = new HashSet<>();
   @Getter @Setter private ImplementationGuide ig;
+  private List<String> langList;
+  private RendererFactory rendererFactory;
   private PageScriptPolicy scriptPolicy;
 
   public HTMLInspector(IWorkerContext context, String rootFolder, List<SpecMapManager> specs, List<LinkedSpecification> linkSpecs, ILoggingService log,
@@ -347,7 +349,34 @@ public class HTMLInspector {
     this.version = version;
     requirePublishBox = Utilities.startsWithInList(packageId, "hl7.");
     this.context = context;
+    this.langList = langList;
+    this.rendererFactory = rendererFactory;
     this.csHandler = new ConformanceStatementHandler(this, context, log, langList, forHL7, rendererFactory);
+  }
+
+  /**
+   * A new inspector with the same set up as this one, and what was given to it before it checked anything (the links to
+   * check, the manual pages, the exceptions and comparison files so far), but nothing it found when checking: watch mode
+   * uses it to check the output again after a page-only change (see PageRebuild). It copies what is set before the
+   * package step; what PublisherGenerator.finishGenerate() sets after it (the language settings, the requirements
+   * folder) is set again on the copy there
+   */
+  public HTMLInspector copyForRecheck() throws IOException {
+    HTMLInspector res = new HTMLInspector(context, rootFolder, specs, linkSpecs, log, canonical, packageId, version, trackedFragments, sources,
+        module, isCIBuild, fragmentUses, relatedIGs, noCIBuildIssues, langList, rendererFactory);
+    res.strict = strict;
+    res.otherlinks.addAll(otherlinks);
+    res.manual = new ArrayList<>(manual);
+    res.igs = igs;
+    res.pcm = pcm;
+    res.exemptHtmlPatterns = exemptHtmlPatterns;
+    res.pageHeadingLevel = pageHeadingLevel;
+    res.accessibilityChecks = accessibilityChecks;
+    res.accessibilityPanel = accessibilityPanel;
+    res.exceptions.addAll(exceptions);
+    res.comparisonFiles.addAll(comparisonFiles);
+    res.ig = ig;
+    return res;
   }
 
   public List<ValidationMessage> check(String statusMessageDef, Map<String, String> statusMessagesLang) throws IOException {
@@ -497,8 +526,10 @@ public class HTMLInspector {
         // on the ci-build (and for publication) the browser enforces the script rules too: every page starts with the
         // content security policy, which the template puts there (site.data.fhir.csp)
         if (activeContentStops() && x.getElement("html") != null && !PageScriptPolicy.hasPolicyFirst(x)) {
-          addScriptMessage(messages, s, null, null, "The page doesn't start with the content security policy: the template must put "
-            + "<meta http-equiv=\"Content-Security-Policy\" content=\"{{site.data.fhir.csp}}\"/> first in <head> (see AUTHOR-RULES.md), and a page the IG provides as it is must have "+PageScriptPolicy.CSP_META+" there");
+          addScriptMessage(messages, s, null, null, "The page doesn't start with the content security policy. If the page comes from the template, the template is out of date, or it isn't one that "
+            + "can be used here: use the latest release of a trusted template (the template in ig.ini; the start of the build log says which templates were used, and "
+            + "whether they are trusted). If the IG provides the page as it is, it must have "+PageScriptPolicy.CSP_META+" first in <head>. "
+            + "(For template authors: the template must put <meta http-equiv=\"Content-Security-Policy\" content=\"{{site.data.fhir.csp}}\"/> there, see AUTHOR-RULES.md)");
         }
         // before checkLinks, which changes the tree as it walks
         for (PageScriptPolicy.Violation v : scriptPolicy.check(s, x)) {

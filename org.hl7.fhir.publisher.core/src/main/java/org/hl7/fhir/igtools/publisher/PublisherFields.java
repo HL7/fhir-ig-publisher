@@ -54,7 +54,6 @@ public class PublisherFields {
     @Getter private Calendar execTime = Calendar.getInstance();
 
 
-    Locale forcedLanguage;
     String igPack = "";
     boolean appendTrailingSlashInDataFile;
     boolean newIg = false;
@@ -65,7 +64,7 @@ public class PublisherFields {
     Map<String, String> countryCodeFor2Letter = null;
     Map<String, String> shortCountryCode = null;
     Map<String, String> stateNameForCode = null;
-    Map<String, Map<String, ElementDefinition>> sdMapCache = new HashMap<String, Map<String, ElementDefinition>>();
+    RapidoTracker.ElementMapCache sdMapCache = new RapidoTracker.ElementMapCache();
     // see StructureDefinitionRenderer.setUsageCache(); only set while the html outputs are generated
     Map<org.hl7.fhir.services.elementmodel.Element, Set<String>> sdUsageCache;
     List<String> ignoreFlags = null;
@@ -333,6 +332,8 @@ public class PublisherFields {
     LanguageSubtagRegistry registry;
 
     public Map<String, PublisherBase.FragmentUseRecord> fragmentUses = new HashMap<>();
+    // watch mode: the pages whose content depends on the resources (see PageRebuild.isPlainContent())
+    public Set<FetchedFile> pagesWithCustomContent = new HashSet<>();
 
     LanguageUtils langUtils;
 
@@ -367,6 +368,8 @@ public class PublisherFields {
     PublisherUtils.UMLGenerationMode generateUml = PublisherUtils.UMLGenerationMode.NONE;
 
     List<String> suppressedMappings = new ArrayList<>();
+    /** suppress-draft-warnings-for-package: packages (id, optionally #version) whose draft resources aren't reported as draft */
+    List<String> suppressedDraftPackages = new ArrayList<>();
 
     PublisherSigner signer;
     RendererFactory rendererFactory = makeRendererFactory();
@@ -412,6 +415,20 @@ public class PublisherFields {
         return prefix + ig.getPackageId();
     }
     
+    /**
+     * The translation sources that hold the translations into lang, in the order a page's translation is looked for in
+     * them (see PublisherGenerator.loadTranslationSource())
+     */
+    public List<String> translationSourcesFor(String lang) {
+        List<String> res = new ArrayList<>();
+        for (String ts : translationSources) {
+            if (Utilities.endsWithInList(ts, "/"+lang, "\\"+lang, "-"+lang)) {
+                res.add(ts);
+            }
+        }
+        return res;
+    }
+
     public String basePackageId() {
         var ig = publishedIg == null ? sourceIg : publishedIg;
         return ig.getPackageId();
