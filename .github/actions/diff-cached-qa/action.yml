@@ -39,6 +39,14 @@ runs:
         path: |
           ${{ github.workspace }}/qa.compare.${{ inputs.expected-ref }}.txt
           ${{ github.workspace }}/qa.compare.${{ inputs.actual-ref }}.txt
+    - name: Check that the IG Publisher didn't crash
+      # if both versions crash in the same way, their QA is the same, but neither built the IG
+      run: |
+        if grep -F 'IG Publish step failed: Exception in thread "main"' "${{ github.workspace }}"/qa.compare.*.txt; then
+          echo "::error::The IG Publisher crashed on ${{ inputs.repo }}, so there is no QA to compare"
+          exit 1
+        fi
+      shell: bash
     - name: Diff QA
       run: |
         diff -bur ${{ github.workspace }}/qa.compare.${{ inputs.expected-ref }}.txt ${{ github.workspace }}/qa.compare.${{ inputs.actual-ref }}.txt

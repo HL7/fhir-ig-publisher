@@ -27,7 +27,7 @@ runs:
         path: ${{ github.workspace }}/core-build
     - name: Build Core Project
       if: inputs.core-ref != ''
-      run: mvn clean install -DskipTests
+      run: bash "$GITHUB_ACTION_PATH/mvn-retry-downloads.sh" clean install -DskipTests
       shell: bash
       working-directory: ${{ github.workspace }}/core-build
     - name: Checkout IG Publisher Project
@@ -43,7 +43,7 @@ runs:
       shell: bash
       working-directory: ${{ github.workspace }}/ig-publisher-cli-build
     - name: Build IG Publisher
-      run: mvn clean install -Dmaven.test.skip=true
+      run: bash "$GITHUB_ACTION_PATH/mvn-retry-downloads.sh" clean install -Dmaven.test.skip=true
       shell: bash
       working-directory: ${{ github.workspace }}/ig-publisher-cli-build
     - name: Delete sources jar
