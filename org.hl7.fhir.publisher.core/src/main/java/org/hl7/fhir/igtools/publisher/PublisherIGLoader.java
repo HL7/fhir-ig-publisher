@@ -4487,7 +4487,22 @@ public class PublisherIGLoader extends PublisherBase {
       } else if (Utilities.existsInList(rtype, "po", "xliff", "json")) {
         System.out.println("Ignoring file "+f.getAbsolutePath()+" - unknown format '"+ext+"'. Allowed = po, xliff, json");
       } else {
-        CanonicalResource cr = (CanonicalResource) this.pf.context.fetchResourceById(rtype, id);
+        CanonicalResource cr;
+        try {
+          cr = resolveTranslationSupplementSource(f, rtype, id, ext);
+        } catch (FHIRException | IOException | ParserConfigurationException | SAXException e) {
+          FetchedFile ff = new FetchedFile(f.getAbsolutePath().substring(this.pf.rootDir.length()+1));
+          ff.setPath(f.getCanonicalPath());
+          ff.setName(SimpleFetcher.fileTitle(f.getCanonicalPath()));
+          ff.setTime(f.lastModified());
+          ff.setFolder(false);
+          ff.setContentType(ext);
+          ff.getErrors().add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.INVALID,
+              f.getName(), "Unable to resolve translation source: " + e.getMessage(), ValidationMessage.IssueSeverity.ERROR));
+          pf.resourceFileNames.add(ff.getPath());
+          addFile(ff, true);
+          return;
+        }
         if (cr == null) {
           System.out.println("Ignoring file "+f.getAbsolutePath()+" - the resource "+rtype+"/"+id+" is not known");
         } else {
@@ -4534,6 +4549,69 @@ public class PublisherIGLoader extends PublisherBase {
         }
       }
     }
+  }
+
+  /**
+   * Translation files can identify an exact source: a PO fhir:sourceCanonical comment,
+   * a JSON fhir:sourceCanonical property, or an XLIFF root sourceCanonical attribute
+   * in the http://hl7.org/fhir namespace. An explicit source must resolve exactly;
+   * falling back to another dependency would translate the wrong resource.
+   * Files without source metadata retain the existing lookup by type and id.
+   */
+  CanonicalResource resolveTranslationSupplementSource(File file, String type, String id, String format)
+      throws IOException, ParserConfigurationException, SAXException {
+    String reference = translationSupplementSourceReference(file, format);
+    if (reference == null) {
+      return (CanonicalResource) pf.context.fetchResourceById(type, id);
+    }
+    String[] parts = reference.split("\\|", -1);
+    if (parts.length != 2 || parts[0].isBlank() || parts[1].isBlank()) {
+      throw new FHIRException("Translation source in " + file.getName() + " must be a canonical URL followed by |version");
+    }
+    Resource resource = pf.context.fetchResource(Resource.class, reference);
+    if (!(resource instanceof CanonicalResource)) {
+      throw new FHIRException("Cannot resolve translation source " + reference + " for " + file.getName());
+    }
+    CanonicalResource source = (CanonicalResource) resource;
+    if (!type.equals(source.fhirType()) || !id.equals(source.getId())
+        || !parts[0].equals(source.getUrl()) || !parts[1].equals(source.getVersion())) {
+      throw new FHIRException("Translation source " + reference + " does not exactly match " + type + "/" + id + " in " + file.getName());
+    }
+    return source;
+  }
+
+  private String translationSupplementSourceReference(File file, String format)
+      throws IOException, ParserConfigurationException, SAXException {
+    String reference = null;
+    if ("po".equals(format)) {
+      for (String line : FileUtilities.fileToLines(file)) {
+        if (line.startsWith("#. fhir:sourceCanonical:")) {
+          if (reference != null) {
+            throw new FHIRException("Duplicate fhir:sourceCanonical comments in " + file.getName());
+          }
+          reference = line.substring("#. fhir:sourceCanonical:".length()).trim();
+        }
+      }
+    }
+    if ("json".equals(format)) {
+      JsonObject json = org.hl7.fhir.utilities.json.parser.JsonParser.parseObject(file);
+      if (json.has("fhir:sourceCanonical")) {
+        reference = json.asString("fhir:sourceCanonical");
+        if (reference == null) {
+          throw new FHIRException("fhir:sourceCanonical in " + file.getName() + " must be a canonical URL followed by |version");
+        }
+      }
+    } else if ("xliff".equals(format)) {
+      org.w3c.dom.Element root = XMLUtil.parseToDom(FileUtilities.fileToBytes(file), true).getDocumentElement();
+      String name = root.getLocalName() == null ? root.getNodeName() : root.getLocalName();
+      if (!"xliff".equals(name)) {
+        throw new FHIRException("Not an XLIFF document: " + file.getName());
+      }
+      if (root.hasAttributeNS("http://hl7.org/fhir", "sourceCanonical")) {
+        reference = root.getAttributeNS("http://hl7.org/fhir", "sourceCanonical");
+      }
+    }
+    return reference;
   }
 
   private CodeSystem makeSupplement(CanonicalResource res, boolean content) {
