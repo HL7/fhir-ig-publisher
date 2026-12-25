@@ -2,6 +2,7 @@ package org.hl7.fhir.igtools.publisher;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -63,13 +64,24 @@ class HTMLInspectorCopyForRecheckTest {
     // what the build sets after the copy is made (see PublisherGenerator.finishGenerate())
     inspector.setReqFolder(req.getAbsolutePath());
     return inspector.check("status", new HashMap<>()).stream()
-        .map(m -> m.getLocation() + " " + m.getMessage())
+        .map(m -> m.getLevel() + " " + m.getLocation() + " " + m.getMessage())
         .sorted()
         .collect(Collectors.toList());
   }
 
   @Test
   void theCopyFindsWhatTheOriginalFinds() throws IOException {
+    theCopyFindsWhatTheOriginalFinds(false);
+  }
+
+  /** a build that's part of a publication run stops for active content: so does the check after a page rebuild */
+  @Test
+  void theCopyIsAsStrictAsTheOriginalWhenPublishing() throws IOException {
+    List<String> found = theCopyFindsWhatTheOriginalFinds(true);
+    assertTrue(found.stream().anyMatch(s -> s.startsWith("FATAL")), found.toString());
+  }
+
+  private List<String> theCopyFindsWhatTheOriginalFinds(boolean publishing) throws IOException {
     File root = new File(dir.toFile(), "output");
     File req = new File(dir.toFile(), "req");
     root.mkdirs();
@@ -85,6 +97,7 @@ class HTMLInspectorCopyForRecheckTest {
     // what the build gives the inspector before the package step
     inspector.setExemptHtmlPatterns(new ArrayList<>(Arrays.asList("exempt\\.html")));
     inspector.getManual().add("manual.html");
+    inspector.setPublishing(publishing);
     inspector.addLinkToCheck(new File(root, "a.html").getAbsolutePath(), "c.html", "a link from elsewhere");
     inspector.setIg(new ImplementationGuide().setUrl("http://example.org/ig/ImplementationGuide/example.ig"));
 
@@ -94,5 +107,6 @@ class HTMLInspectorCopyForRecheckTest {
     // what a page rebuild does: a copy of the copy each time
     assertEquals(found, check(kept.copyForRecheck(), req));
     assertEquals(found, check(kept.copyForRecheck(), req));
+    return found;
   }
 }
