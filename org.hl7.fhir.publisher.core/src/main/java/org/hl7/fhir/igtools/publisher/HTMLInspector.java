@@ -365,6 +365,7 @@ public class HTMLInspector {
     HTMLInspector res = new HTMLInspector(context, rootFolder, specs, linkSpecs, log, canonical, packageId, version, trackedFragments, sources,
         module, isCIBuild, fragmentUses, relatedIGs, noCIBuildIssues, langList, rendererFactory);
     res.strict = strict;
+    res.publishing = publishing;
     res.otherlinks.addAll(otherlinks);
     res.manual = new ArrayList<>(manual);
     res.igs = igs;
