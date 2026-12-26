@@ -5072,7 +5072,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
   /**
    * The only configuration jekyll is given (see runJekyll()): the kramdown settings the templates used to provide in
-   * their own _config.yml, and nothing else
+   * their own _config.yml, and the publisher's own plugin (see jekyllConfig())
    */
   static final String JEKYLL_CONFIG = "# written by the IG publisher: the only configuration jekyll reads. A _config.yml from the template or the IG isn't used\n"
       + "kramdown:\n"
@@ -5081,6 +5081,27 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       + "  typographic_symbols:\n"
       + "    \"laquo\": \"<<\"\n"
       + "    \"raquo\": \">>\"\n";
+
+  static final String JEKYLL_PLUGIN = "/jekyll/release-rendered.rb";
+
+  /** In safe mode, jekyll only loads the plugins that are also in whitelist */
+  static String jekyllConfig(File plugin) {
+    String path = "['" + plugin.getAbsolutePath().replace('\\', '/').replace("'", "''") + "']\n";
+    return JEKYLL_CONFIG + "plugins: " + path + "whitelist: " + path;
+  }
+
+  /** The plugin that keeps jekyll's memory use down, as a file that jekyll can load */
+  static File jekyllPlugin() throws IOException {
+    File plugin = ManagedFileAccess.createTempFile("jekyll-publisher-", ".rb");
+    plugin.deleteOnExit();
+    try (InputStream is = PublisherGenerator.class.getResourceAsStream(JEKYLL_PLUGIN)) {
+      if (is == null) {
+        throw new IOException("resource "+JEKYLL_PLUGIN+" not found");
+      }
+      FileUtilities.streamToFile(is, plugin.getAbsolutePath());
+    }
+    return plugin;
+  }
 
   private boolean runJekyll() throws IOException, InterruptedException {
     TimeTracker.Session tts = pf.tt.start("jekyll");
@@ -5095,7 +5116,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     exec.setWatchdog(watchdog);
 
     // jekyll runs over content that comes from the IG and the template, so it must not be able to run ruby from it:
-    // * --safe turns off _plugins/ and plugins_dir
+    // * --safe turns off _plugins/ and plugins_dir, and every plugin but the publisher's own
     // * the configuration is the publisher's own, and the only one jekyll reads (--config): even in safe mode, jekyll's
     //   configuration can run ruby (kramdown's template option is an ERB template, kramdown's input option is passed to
     //   require, and so are plugins that are also in whitelist). A _config.yml from the template or the IG is never
@@ -5113,7 +5134,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     }
     File ownConfig = ManagedFileAccess.createTempFile("jekyll-publisher-", ".yml");
     ownConfig.deleteOnExit();
-    FileUtilities.stringToFile(JEKYLL_CONFIG, ownConfig.getAbsolutePath());
+    FileUtilities.stringToFile(jekyllConfig(jekyllPlugin()), ownConfig.getAbsolutePath());
     String configFiles = ownConfig.getAbsolutePath();
     Map<String, String> env = new HashMap<>(System.getenv());
     env.put("JEKYLL_NO_BUNDLER_REQUIRE", "true");
