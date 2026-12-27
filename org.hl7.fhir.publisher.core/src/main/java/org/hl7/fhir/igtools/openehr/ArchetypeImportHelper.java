@@ -169,14 +169,14 @@ public class ArchetypeImportHelper {
       if(minutes.contains("?")) {
         dateTime.setMinute(0);
       } else if(minutes.contains("X")) {
-     // Note: The order of setting precision is important. We set the precision to the most significant component first. TemporalPrecisionEnum.HOUR is missing!!
+        // Note: FHIR does not allow hour only, so we set it to MINUTE precision instead
         dateTime.setPrecision(TemporalPrecisionEnum.MINUTE);
         dateTime.setMinute(0);
       } else {
         dateTime.setMinute(Integer.parseInt(minutes));
       }
     }else {
-      // Note: The order of setting precision is important. We set the precision to the most significant component first. TemporalPrecisionEnum.HOUR is missing!!
+      // Note: FHIR does not allow hour only, so we set it to MINUTE precision instead
       dateTime.setMinute(0);
       dateTime.setPrecision(TemporalPrecisionEnum.MINUTE);
     }
@@ -224,6 +224,7 @@ public class ArchetypeImportHelper {
     } else if("??".equals(minutes) && "??".equals(hours) && "??".equals(days) && "??".equals(months)) {
         dateTime.setPrecision(TemporalPrecisionEnum.MINUTE);
     } else if("??".equals(hours) && "??".equals(days) && "??".equals(months)) {
+        // Note: FHIR does not allow hour only, so we set it to MINUTE precision instead
         dateTime.setPrecision(TemporalPrecisionEnum.MINUTE);
     } else if("??".equals(days) && "??".equals(months)) {
         dateTime.setPrecision(TemporalPrecisionEnum.DAY);
