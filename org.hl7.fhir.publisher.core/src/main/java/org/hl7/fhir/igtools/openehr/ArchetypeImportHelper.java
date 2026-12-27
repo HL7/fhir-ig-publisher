@@ -1,5 +1,6 @@
 package org.hl7.fhir.igtools.openehr;
 
+import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -15,31 +16,30 @@ import ca.uhn.fhir.model.api.TemporalPrecisionEnum;
 
 public class ArchetypeImportHelper {
 
-  public static ElementDefinitionConstraintComponent createDateConstraint(String name, String id, String sn, String patternConstraint) {
+  public static ElementDefinitionConstraintComponent createDateConstraint(String name, String id, String sn,
+      String patternConstraint) {
     ElementDefinitionConstraintComponent constraint = new ElementDefinitionConstraintComponent();
-    constraint.setKey(name+"-"+id+"-"+sn+"-date-pattern");
+    constraint.setKey(name + "-" + id + "-" + sn + "-date-pattern");
     constraint.setSeverity(ConstraintSeverity.ERROR);
-    constraint.setHuman("Date must be in "+patternConstraint+" format");
-    String regex = patternConstraint.replace("YYYY", "\\d{4}")
-                                    .replace("MM", "(0[1-9]|1[0-2]|[1-9])")
-                                    .replace("DD", "(0[1-9]|[12][0-9]|3[01]|[1-9])");
-    constraint.setExpression("matches('^" + regex + "$')");
+    constraint.setHuman("Date must be in " + patternConstraint + " format");
+    String regex = patternConstraint.replace("YYYY", "\\\\d{4}").replace("MM", "(0[1-9]|1[0-2]|[1-9])").replace("DD","(0[1-9]|[12][0-9]|3[01]|[1-9])");
+    constraint.setExpression("toString().matches('^" + regex + "$')");
     return constraint;
   }
 
   public static ElementDefinitionConstraintComponent createDateTimeConstraint(String name, String id, String sn,
       String patternConstraint) {
     ElementDefinitionConstraintComponent constraint = new ElementDefinitionConstraintComponent();
-    constraint.setKey(name+"-"+id+"-"+sn+"-datetime-pattern");
+    constraint.setKey(name + "-" + id + "-" + sn + "-datetime-pattern");
     constraint.setSeverity(ConstraintSeverity.ERROR);
-    constraint.setHuman("DateTime must be in "+patternConstraint+" format");
-    String regex = patternConstraint.replace("YYYY", "\\d{4}")
+    constraint.setHuman("DateTime must be in " + patternConstraint + " format");
+    String regex = patternConstraint.replace("YYYY", "\\\\d{4}")
                                     .replace("MM", "(0[1-9]|1[0-2])")
                                     .replace("DD", "(0[1-9]|[12][0-9]|3[01])")
                                     .replace("hh", "([01][0-9]|2[0-3])")
                                     .replace("mm", "([0-5][0-9])")
                                     .replace("ss", "([0-5][0-9])");
-    constraint.setExpression("matches('^"+regex+"$')");
+    constraint.setExpression("toString().matches('^" + regex + "$')");
     return constraint;
   }
 
@@ -48,7 +48,7 @@ public class ArchetypeImportHelper {
       throw new IllegalArgumentException("Date string cannot be null or empty");
     }
 
-    Pattern pattern = Pattern.compile("(\\d{4})-?(0[1-9]|1[0-2])?-?(0[1-9]|[12][0-9]|3[01])?");
+    Pattern pattern = Pattern.compile("(\\d{4})-?(0[1-9]|1[0-2]|\\?\\?|XX)?-?(0[1-9]|[12][0-9]|3[01]|\\?\\?|XX)?");
 
     Matcher matcher = pattern.matcher(iso8601Date);
     if (!matcher.matches()) {
@@ -59,30 +59,51 @@ public class ArchetypeImportHelper {
     String years = null;
     String months = null;
     String days = null;
-    if(matcher.groupCount()>0) {
+    if (matcher.groupCount() > 0) {
       years = matcher.group(1);
     }
-    if(matcher.groupCount()>1) {
+    if (matcher.groupCount() > 1) {
       months = matcher.group(2);
     }
-    if(matcher.groupCount()>2) {
+    if (matcher.groupCount() > 2) {
       days = matcher.group(3);
     }
 
     DateType date = new DateType();
-    date.setPrecision(TemporalPrecisionEnum.DAY);
     if (StringUtils.isNotEmpty(days)) {
-      date.setDay(Integer.parseInt(days));
-    }else {
+      if (days.contains("?")) {
+        date.setPrecision(TemporalPrecisionEnum.DAY);
+        date.setDay(1); // Default to first day of the month if day is unknown
+      } else if (days.contains("X")) {
+        date.setPrecision(TemporalPrecisionEnum.MONTH);
+      } else {
+        date.setPrecision(TemporalPrecisionEnum.DAY);
+        date.setDay(Integer.parseInt(days));
+      }
+    } else {
       date.setPrecision(TemporalPrecisionEnum.MONTH);
     }
     if (StringUtils.isNotEmpty(months)) {
-      date.setMonth(Integer.parseInt(months));
-    }else {
+      if (months.contains("?")) {
+//        date.setPrecision(TemporalPrecisionEnum.MONTH);
+        date.setMonth(0); // Default to January if month is unknown
+      } else if (months.contains("X")) {
+        date.setPrecision(TemporalPrecisionEnum.YEAR);
+      } else {
+        date.setMonth(Integer.parseInt(months) - 1); // Month is 0-based in DateType
+      }
+    } else {
       date.setPrecision(TemporalPrecisionEnum.YEAR);
     }
     if (StringUtils.isNotEmpty(years)) {
       date.setYear(Integer.parseInt(years));
+    }
+
+    // fix precision if both day and month are optional
+    if (StringUtils.isNotEmpty(days) && StringUtils.isNotEmpty(months)) {
+      if (days.contains("?") && months.contains("?")) {
+        date.setPrecision(TemporalPrecisionEnum.DAY);
+      }
     }
 
     return date;
@@ -93,7 +114,7 @@ public class ArchetypeImportHelper {
       throw new IllegalArgumentException("Duration string cannot be null or empty");
     }
 
-    Pattern pattern = Pattern.compile("(\\d{4})-?(0[1-9]|1[0-2])?-?(0[1-9]|[12]\\d|3[01])?T?([01]\\d|2[0-3])?:?([0-5]\\d)?:?([0-5]\\d)?");
+    Pattern pattern = Pattern.compile("(\\d{4})-?(0[1-9]|1[0-2]|\\?\\?|XX)?-?(0[1-9]|[12]\\d|3[01]|\\?\\?|XX)?T?([01]\\d|2[0-3]|\\?\\?|XX)?:?([0-5]\\d|\\?\\?|XX)?:?([0-5]\\d|\\?\\?|XX)?");
 
     Matcher matcher = pattern.matcher(iso8601Duration);
     if (!matcher.matches()) {
@@ -128,37 +149,87 @@ public class ArchetypeImportHelper {
 
     // Find the most significant (first non-zero) component and return as Quantity
     DateTimeType dateTime = new DateTimeType();
+    dateTime.setTimeZone(TimeZone.getTimeZone("UTC")); // Set timezone to UTC
     dateTime.setPrecision(TemporalPrecisionEnum.SECOND); // Default to second precision
     if (StringUtils.isNotEmpty(seconds)) {
-      dateTime.setSecond(Integer.parseInt(seconds));
+      if(seconds.contains("?")) {
+        dateTime.setSecond(0);
+      } else if(seconds.contains("X")) {
+        dateTime.setPrecision(TemporalPrecisionEnum.MINUTE);
+        dateTime.setSecond(0);
+      } else {
+        dateTime.setSecond(Integer.parseInt(seconds));
+      }
     }else {
+      dateTime.setSecond(0);
       dateTime.setPrecision(TemporalPrecisionEnum.MINUTE);
     }
+    
     if (StringUtils.isNotEmpty(minutes)) {
-      dateTime.setMinute(Integer.parseInt(minutes));
+      if(minutes.contains("?")) {
+        dateTime.setMinute(0);
+      } else if(minutes.contains("X")) {
+     // Note: The order of setting precision is important. We set the precision to the most significant component first. TemporalPrecisionEnum.HOUR is missing!!
+        dateTime.setPrecision(TemporalPrecisionEnum.MINUTE);
+        dateTime.setMinute(0);
+      } else {
+        dateTime.setMinute(Integer.parseInt(minutes));
+      }
     }else {
       // Note: The order of setting precision is important. We set the precision to the most significant component first. TemporalPrecisionEnum.HOUR is missing!!
+      dateTime.setMinute(0);
       dateTime.setPrecision(TemporalPrecisionEnum.MINUTE);
     }
     if (StringUtils.isNotEmpty(hours)) {
-      dateTime.setHour(Integer.parseInt(hours));
+      if(hours.contains("?")) {
+        dateTime.setHour(0);
+      } else if(hours.contains("X")) {
+        dateTime.setPrecision(TemporalPrecisionEnum.DAY);
+        dateTime.setHour(0);
+      } else {
+        dateTime.setHour(Integer.parseInt(hours));
+      }
     }else {
       dateTime.setPrecision(TemporalPrecisionEnum.DAY);
     }
     if (StringUtils.isNotEmpty(days)) {
-      dateTime.setDay(Integer.parseInt(days));
+      if(days.contains("?")) {
+        dateTime.setDay(1); // Default to first day of the month if day is unknown
+      } else if(days.contains("X")) {
+        dateTime.setPrecision(TemporalPrecisionEnum.MONTH);
+      } else {
+        dateTime.setDay(Integer.parseInt(days));
+      }
     }else {
       dateTime.setPrecision(TemporalPrecisionEnum.MONTH);
     }
     if (StringUtils.isNotEmpty(months)) {
-      dateTime.setMonth(Integer.parseInt(months));
+      if(months.contains("?")) {
+        dateTime.setMonth(0); // Default to January if month is unknown
+      } else if(months.contains("X")) {
+        dateTime.setPrecision(TemporalPrecisionEnum.YEAR);
+      } else {
+        dateTime.setMonth(Integer.parseInt(months)-1); // Month is 0-based in DateType
+      }
     }else {
       dateTime.setPrecision(TemporalPrecisionEnum.YEAR);
     }
     if (StringUtils.isNotEmpty(years)) {
       dateTime.setYear(Integer.parseInt(years));
     }
-
+    
+    // fix second, minute, hour, day and month precision if second, minute, hour, day and month are optional
+    if("??".equals(seconds) && "??".equals(minutes) && "??".equals(hours) && "??".equals(days) && "??".equals(months)) {
+        dateTime.setPrecision(TemporalPrecisionEnum.SECOND);
+    } else if("??".equals(minutes) && "??".equals(hours) && "??".equals(days) && "??".equals(months)) {
+        dateTime.setPrecision(TemporalPrecisionEnum.MINUTE);
+    } else if("??".equals(hours) && "??".equals(days) && "??".equals(months)) {
+        dateTime.setPrecision(TemporalPrecisionEnum.MINUTE);
+    } else if("??".equals(days) && "??".equals(months)) {
+        dateTime.setPrecision(TemporalPrecisionEnum.DAY);
+    } else if("??".equals(months)) {
+        dateTime.setPrecision(TemporalPrecisionEnum.MONTH);
+    }
     return dateTime;
   }
 
@@ -186,25 +257,32 @@ public class ArchetypeImportHelper {
 
     // Find the most significant (first non-zero) component and return as Quantity
     if (years != null) {
-      return new Duration().setValue(Long.parseLong(years)).setUnit("a").setSystem("http://unitsofmeasure.org").setCode("a");
+      return new Duration().setValue(Long.parseLong(years)).setUnit("a").setSystem("http://unitsofmeasure.org")
+          .setCode("a");
     }
     if (months != null) {
-      return new Duration().setValue(Long.parseLong(months)).setUnit("mo").setSystem("http://unitsofmeasure.org").setCode("mo");
+      return new Duration().setValue(Long.parseLong(months)).setUnit("mo").setSystem("http://unitsofmeasure.org")
+          .setCode("mo");
     }
     if (weeks != null) {
-      return new Duration().setValue(Long.parseLong(weeks)).setUnit("wk").setSystem("http://unitsofmeasure.org").setCode("wk");
+      return new Duration().setValue(Long.parseLong(weeks)).setUnit("wk").setSystem("http://unitsofmeasure.org")
+          .setCode("wk");
     }
     if (days != null) {
-      return new Duration().setValue(Long.parseLong(days)).setUnit("d").setSystem("http://unitsofmeasure.org").setCode("d");
+      return new Duration().setValue(Long.parseLong(days)).setUnit("d").setSystem("http://unitsofmeasure.org")
+          .setCode("d");
     }
     if (hours != null) {
-      return new Duration().setValue(Long.parseLong(hours)).setUnit("h").setSystem("http://unitsofmeasure.org").setCode("h");
+      return new Duration().setValue(Long.parseLong(hours)).setUnit("h").setSystem("http://unitsofmeasure.org")
+          .setCode("h");
     }
     if (minutes != null) {
-      return new Duration().setValue(Long.parseLong(minutes)).setUnit("min").setSystem("http://unitsofmeasure.org").setCode("min");
+      return new Duration().setValue(Long.parseLong(minutes)).setUnit("min").setSystem("http://unitsofmeasure.org")
+          .setCode("min");
     }
     if (seconds != null) {
-      return new Duration().setValue(Double.parseDouble(seconds)).setUnit("s").setSystem("http://unitsofmeasure.org").setCode("s");
+      return new Duration().setValue(Double.parseDouble(seconds)).setUnit("s").setSystem("http://unitsofmeasure.org")
+          .setCode("s");
     }
 
     // Default to 0 seconds
