@@ -4067,7 +4067,7 @@ public class PublisherIGLoader extends PublisherBase {
     for (FetchedFile ff : resources) {
       ff.start("loadResources");
       if (ff.getContentType().equals("adl") || ff.getContentType().equals("adls")) {
-        loadArchetype(ff, "scan folder "+FileUtilities.getDirectoryForFile(ff.getStatedPath()), ff.getContentType());
+        loadArchetype(ff, "scan folder "+ statedFolder(ff), ff.getContentType());
       } else {
         try {
           if (!ff.matches(igf) && !isBundle(ff)) {

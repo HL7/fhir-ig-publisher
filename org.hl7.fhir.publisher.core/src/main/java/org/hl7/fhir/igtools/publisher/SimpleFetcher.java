@@ -506,7 +506,7 @@ public class SimpleFetcher implements IFetchFile, ILogicalModelResolver {
               }            
               if (!ok && !Utilities.existsInList(ext, "json", "xml", "html", "txt", "ttl") && context.hasPackage("openehr.base", null)) {
                 try {
-                  try (FileInputStream in = new FileInputStream(f)) {
+                  try (FileInputStream in = ManagedFileAccess.inStream(f)) {
                     new ArchetypeImporter(context, pkp.getCanonical()).checkArchetype(in, f.getName(), ext);
                   }
                   addFileForElement(res, f, null, ext);
