@@ -22,6 +22,7 @@ import org.hl7.fhir.convertors.factory.VersionConvertorFactory_50_N;
 import org.hl7.fhir.exceptions.FHIRException;
 import org.hl7.fhir.igtools.publisher.HTMLInspector.LoadedFile;
 import org.hl7.fhir.igtools.publisher.HTMLInspector.XhtmlNodeHolder;
+import org.hl7.fhir.model.Base;
 import org.hl7.fhir.model.core.ActorDefinition;
 import org.hl7.fhir.model.core.Enumerations.PublicationStatus;
 import org.hl7.fhir.model.core.ImplementationGuide;
@@ -259,6 +260,8 @@ class ConformanceStatementHandler {
     Map<String, Requirements.RequirementsStatementComponent> oldReq = new HashMap<>();
     boolean mismatch = false;
     if (req != null) {
+      // a copy: this changes it, and in watch mode a page rebuild compares the one in the context with the narrative again
+      req = req.copy(Base.COPY_ALL);
       req.setText(null);
       for (Requirements.RequirementsStatementComponent comp: req.getStatementList()) {
         oldReq.put(comp.getKey(), comp);

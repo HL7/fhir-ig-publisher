@@ -84,6 +84,7 @@ public class TemplateManager {
   private String sourceFolder; // when the IG being built is a copy (a publication build), the folder it was copied from
   // the templates (as named) that were loaded from a local folder or file (other than #folder): where they were loaded from
   private final Map<String, String> localTemplatePaths = new HashMap<>();
+  private final List<TrustStatus> trustStatuses = new ArrayList<>(); // the templates the last template was loaded from packages for
 
   private static final String ACCESSIBLE_MARKER = "[%accessibility-routines%]";
   private static final String JS_ROUTINE_NAME_REGEX = "[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*";
@@ -171,6 +172,7 @@ public class TemplateManager {
     this.usedOverride = false;
     localFolders.clear();
     localTemplatePaths.clear();
+    trustStatuses.clear();
     if (autoMode && !templateOverrides.isEmpty()) {
       // overrides would let an IG substitute arbitrary content for a trusted template id
       logger.logMessage("Template overrides in ig.ini are ignored in auto-build mode: "+String.join(", ", templateOverrides.keySet()));
@@ -194,6 +196,7 @@ public class TemplateManager {
       checkInPlaceTemplate(template, templateDir);
     }
     
+    logTrustStatuses();
     if (!autoMode && !canExecute) {
       // locally, we'll build whatever people give us - once they've said they trust it
       checkLocalTrust();
@@ -444,8 +447,9 @@ public class TemplateManager {
     // the scripts (.js) of a trusted template may be loaded by the pages; locally, every template is trusted (as for
     // running its scripts, above). On the ci-build, a template is only trusted as a trusted id, published, from the
     // package cache: an untrusted (child) template that replaces a trusted template's script doesn't get it trusted
-    String templateId = template.contains("#") ? template.substring(0, template.indexOf("#")) : template;
-    boolean trustScripts = !autoMode || (override == null && templateId.equals(npm.name()) && TrustedTemplates.isTrusted(npm.name()) && isTrustableVersion(template));
+    // why this template isn't a trusted template, if it isn't (an override is the developer's own: no rules apply)
+    String[] untrusted = override != null ? null : untrustedReason(template, npm.name(), npm.version(), level);
+    boolean trustScripts = !autoMode || (override == null && untrusted == null);
     if (trustScripts) {
       for (String f : files) {
         if (f.endsWith(".js")) {
@@ -469,8 +473,14 @@ public class TemplateManager {
 
     // if it has active content, then we check to see if it's trusted. Locally: always trusted. auto-build: only some trusted.
     // A template from an override (only allowed when the user's settings say so) is the developer's own: no rules apply
-    if (scriptReason != null && override == null) {
-      checkTemplateId(template, npm.name(), scriptReason);
+    if (scriptReason != null && untrusted != null) {
+      canExecute = false;
+      templateThatCantExecute = template;
+      templateReason = scriptReason+", and "+untrusted[0]+(untrusted[1] == null ? "" : ". "+untrusted[1]);
+    }
+    if (override == null) {
+      // most recent first: the template the IG names ends up first
+      trustStatuses.add(0, new TrustStatus(npm.name()+"#"+npm.version(), untrusted, scriptReason != null));
     }
     if (level==0 && configs.size() > 1) {
       config = configs.get(0);
@@ -749,37 +759,108 @@ public class TemplateManager {
   }
 
   /**
-   * If we get to here, we've found a template with active content. This code checks that it's authorised.
-   * 
-   * If the IG is being run locally, we don't care - we'll always run it (see code in loadTemplate)
-   * But on the ci-build, we only allow scripts that are approved by the FHIR product director
-   * (as enforced by this code here).
-   * 
-   * We only allow scripts from packages loaded by package id, for known packages 
-   * (the only way to fiddle with packages loaded by id is through the code)
-   * 
-   * The trusted templates are listed in TrustedTemplates, with the repository each is built from: the ci-build only
-   * builds a template claiming a trusted package id from that repository (PublisherIGLoader.checkTrustedTemplateSource)
+   * Whether a template loaded from a package is a trusted template, and if it isn't, why not.
    *
-   * @param template
-   * @param packageId
-   * @return
+   * Run locally, that only matters for a template with active content, which the user has to say they trust (see
+   * loadTemplate). On the ci-build, only a trusted template can run scripts, or provide scripts (.js) for the pages,
+   * and the trusted templates are the ones approved by the FHIR product director:
+   *
+   * - loaded by the package id of a template that is listed in TrustedTemplates (the only way to fiddle with packages
+   *   loaded by id is through the code; the ci-build only builds a template claiming a trusted package id from that
+   *   template's own repository - PublisherIGLoader.checkTrustedTemplateSource)
+   * - as published: a release, or #current (see isTrustableVersion)
+   * - if a release, not one from before the oldest release of the template that is trusted
+   *
+   * @param template the template as named (id, or id#version)
+   * @param packageId the id of the package that was loaded for it
+   * @param version the version of the package that was loaded for it
+   * @param level 0 for the template the IG names, more for the templates it is based on
+   * @return null if the template is trusted; otherwise why it isn't, and what to do about it (null if there's nothing to say)
    */
-  private void checkTemplateId(String template, String packageId, String reason) {
+  String[] untrustedReason(String template, String packageId, String version, int level) {
     String t = template.contains("#") ? template.substring(0, template.indexOf("#")) : template;
     if (!t.equals(packageId)) {
-      canExecute = false;
-      templateThatCantExecute = template;
-      templateReason = reason;
-    } else if (!TrustedTemplates.isTrusted(packageId)) {
-      canExecute = false;
-      templateThatCantExecute = template;
-      templateReason = reason;
-    } else if (!isTrustableVersion(template)) {
-      canExecute = false;
-      templateThatCantExecute = template;
-      templateReason = reason+", and only a released version or #current of a trusted template is trusted";
+      return new String[] {"the package that was loaded for "+template+" is "+packageId, null};
     }
+    if (!TrustedTemplates.isTrusted(packageId)) {
+      return new String[] {packageId+" is not on the list of trusted templates", null};
+    }
+    if (!isTrustableVersion(template)) {
+      return new String[] {"only a released version or #current of a trusted template is trusted", null};
+    }
+    if (template.endsWith("#current") || TrustedTemplates.isTrustedVersion(packageId, version)) {
+      return null;
+    }
+    String min = TrustedTemplates.getMinimumVersion(packageId);
+    if (min == null) {
+      return new String[] {"no release of "+packageId+" is trusted", "Use "+packageId+"#current"};
+    }
+    return new String[] {"version "+version+" is older than "+min+", the oldest trusted version of "+packageId,
+        level == 0 ? "Change the template in ig.ini to "+packageId+"#"+min+" or later, or to "+packageId+"#current"
+            : "It is the base of a template that is out of date: use a later version of that template"};
+  }
+
+  /** a template that was loaded from a package: whether it's trusted, and whether it has active content */
+  private static class TrustStatus {
+    private final String id;
+    private final String[] untrusted; // see untrustedReason()
+    private final boolean activeContent;
+
+    private TrustStatus(String id, String[] untrusted, boolean activeContent) {
+      this.id = id;
+      this.untrusted = untrusted;
+      this.activeContent = activeContent;
+    }
+  }
+
+  /**
+   * Say whether each template that was loaded is trusted, and if it isn't, why not, what to do about it, and whether
+   * it matters: a line for each of those. Run locally, whether active content runs depends on what the user has said
+   * about the template that the trust decision is made for (see checkLocalTrust)
+   */
+  private void logTrustStatuses() {
+    String said = autoMode || canExecute ? null : localTrustSaid();
+    for (TrustStatus ts : trustStatuses) {
+      if (ts.untrusted == null) {
+        logger.logMessage(ts.id+": trusted template");
+        continue;
+      }
+      logger.logMessage(ts.id+": not a trusted template ("+ts.untrusted[0]+")");
+      if (ts.untrusted[1] != null) {
+        logger.logMessage("  "+ts.untrusted[1]);
+      }
+      if (!ts.activeContent) {
+        logger.logMessage("  It has no active content, so "+(autoMode ? "the only effect is that pages can't use any script (.js) file it provides" : "that doesn't matter for a local build"));
+      } else if (autoMode) {
+        logger.logMessage("  It has active content, which can't run on the ci-build");
+      } else if (said != null) {
+        logger.logMessage("  It has active content, which runs because you have said that you trust "+said);
+      } else {
+        logger.logMessage("  It has active content, and you haven't said that you trust it, so the build stops");
+      }
+    }
+  }
+
+  /**
+   * Whether the user has said that they trust the template that can't execute (see checkLocalTrust, which this
+   * follows, without recording anything)
+   *
+   * @return null if they haven't; otherwise what they said they trust, and where
+   */
+  private String localTrustSaid() {
+    String id = localTrustId(templateThatCantExecute);
+    String settings = getSettingsPath();
+    if (settings != null && isTrustedInSettings(settings, LocalTemplateTrust.ALL)) {
+      return "all templates (in "+settings+")";
+    }
+    if (settings != null && isTrustedInSettings(settings, id)) {
+      return "'"+id+"' (in "+settings+")";
+    }
+    String trusted = trustTemplate == null || LocalTemplateTrust.ALL.equals(trustTemplate) ? trustTemplate : localTrustId(trustTemplate);
+    if (LocalTemplateTrust.ALL.equals(trusted)) {
+      return "all templates (-trust-template)";
+    }
+    return trusted != null && trusted.equals(id) ? "'"+id+"' (-trust-template)" : null;
   }
 
   /**

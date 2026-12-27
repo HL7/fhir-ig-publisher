@@ -35,3 +35,13 @@ runs:
       with:
         name: all-igs
         path: ${{ github.workspace }}/all-igs
+    - name: Check that the IG Publisher didn't crash
+      # a difference in the QA doesn't fail the run (see delta.yml), but a crash does: those IGs weren't built
+      run: |
+        CRASHED=$(grep -rlF 'IG Publish step failed: Exception in thread "main"' ./all-igs || true)
+        if [ -n "$CRASHED" ]; then
+          echo "$CRASHED" | while read -r f; do echo "$f: $(cat "$f")"; done
+          echo "::error::The IG Publisher crashed in $(echo "$CRASHED" | wc -l | tr -d ' ') of the IG builds: see the list in this step's log"
+          exit 1
+        fi
+      shell: bash

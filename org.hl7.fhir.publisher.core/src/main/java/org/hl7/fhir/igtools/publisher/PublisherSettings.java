@@ -8,6 +8,7 @@ import org.hl7.fhir.utilities.Utilities;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.List;
+import java.util.Locale;
 
 public class PublisherSettings {
 
@@ -35,6 +36,7 @@ public class PublisherSettings {
     @Getter @Setter private String packagesFolder;
     @Getter @Setter private PublisherUtils.CacheOption cacheOption;
     @Getter @Setter private boolean noSushi;
+    @Getter @Setter private Locale forcedLanguage; // -force-language: the default narrative language, whatever the IG says. Here, not in PublisherFields, because those are made anew for each build
     @Getter @Setter private String trustTemplate; // -trust-template: a template id or "all" that the user trusts to run locally
     @Getter @Setter private boolean allowExternalLinks; // -allow-external-links: links out of the IG's folder are OK locally (see ExternalLinkPermission)
     @Getter @Setter private boolean allowCommittedScripts; // -allow-committed-scripts: scripts and programs in the IG's root folder are accepted locally (see CommittedScriptPermission)
