@@ -12,8 +12,6 @@ import javax.xml.parsers.ParserConfigurationException;
 import org.hl7.fhir.igtools.openehr.ArchetypeImporter.ProcessedArchetype;
 import org.hl7.fhir.model.ModelContext;
 import org.hl7.fhir.model.Property;
-import org.hl7.fhir.model.core.DataType;
-import org.hl7.fhir.model.core.DateTimeType;
 import org.hl7.fhir.model.core.ElementDefinition;
 import org.hl7.fhir.model.core.StructureDefinition;
 import org.hl7.fhir.model.core.StructureDefinition.StructureDefinitionDifferentialComponent;
@@ -24,7 +22,6 @@ import org.hl7.fhir.utilities.npm.NpmPackage;
 import org.hl7.fhir.utilities.npm.PackageServer;
 import org.hl7.fhir.validation.IgLoader;
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.xml.sax.SAXException;
 
