@@ -129,7 +129,7 @@ class RegeneratePagesTest {
     page.setSource(Files.readAllBytes(dir.resolve("input/pagecontent/index.md")));
     // with the database the build makes, if it makes one
     org.hl7.fhir.igtools.renderers.DBBuilder db = pf.generatingDatabase
-        ? new org.hl7.fhir.igtools.renderers.DBBuilder(dir.resolve("package.db").toString(), null, null, null, pf.fileList) : null;
+        ? new org.hl7.fhir.igtools.renderers.DBBuilder(dir.resolve("package.db").toString(), null, null, pf.fileList) : null;
     gen.generateHtmlOutputs(page, false, db, null);
     if (db != null) {
       db.closeUp();

@@ -564,7 +564,7 @@ class ConformanceStatementHandler {
             categoryFilter.br();
           XhtmlNode categoryInput = categoryFilter.input("category" + count++, "Category", "checkbox",  null, 1);
           categoryInput.nbsp();
-          categoryInput.tx(rr.displayCoding(ResourceWrapper.forType(rc.getContextUtilities(), category)));
+          categoryInput.tx(rr.displayCoding(ResourceWrapper.forType(rc.getWorker(), category)));
         }
       }
       XhtmlNode filterRule = filters.td();
@@ -617,7 +617,7 @@ class ConformanceStatementHandler {
               firstCategory = false;
             else
               categories.br();
-            categories.tx(rr.displayCoding(ResourceWrapper.forType(rc.getContextUtilities(), category)));
+            categories.tx(rr.displayCoding(ResourceWrapper.forType(rc.getWorker(), category)));
           }
         }
         

@@ -75,13 +75,15 @@ public class FetchedResource {
   private List<String> testArtifacts = new ArrayList<String>();
   private boolean snapshotted;
   private String exampleUri;
-  private HashSet<FetchedResource> statedExamples = new HashSet<FetchedResource>();
-  private HashSet<FetchedResource> foundExamples = new HashSet<FetchedResource>();
-  private HashSet<FetchedResource> foundTestPlans = new HashSet<FetchedResource>();
-  private HashSet<FetchedResource> foundTestScripts = new HashSet<FetchedResource>();
+  // in the order they're added (a FetchedResource has no hash of its own, so a HashSet's order changes from build to build)
+  private HashSet<FetchedResource> statedExamples = new java.util.LinkedHashSet<FetchedResource>();
+  private HashSet<FetchedResource> foundExamples = new java.util.LinkedHashSet<FetchedResource>();
+  private HashSet<FetchedResource> foundTestPlans = new java.util.LinkedHashSet<FetchedResource>();
+  private HashSet<FetchedResource> foundTestScripts = new java.util.LinkedHashSet<FetchedResource>();
   private ImplementationGuideDefinitionResourceComponent resEntry;
   private List<ProvenanceDetails> audits = new ArrayList<>();
   private List<ValidationMessage> errors = new ArrayList<ValidationMessage>();
+  private List<ValidationMessage> signposts = new ArrayList<ValidationMessage>();
   private boolean isProvenance = false;
   private String nameForErrors;
   private boolean hasTranslations;
@@ -251,6 +253,27 @@ public class FetchedResource {
 
   public List<ValidationMessage> getErrors() {
     return errors;
+  }
+
+  /**
+   * What the resource was validated against: the signposts of the calls that validated it (ValidationFrame.getSignposts()),
+   * each one once. They're here whether or not they were reported as messages
+   */
+  public List<ValidationMessage> getSignposts() {
+    return signposts;
+  }
+
+  /** add the signposts of a call that validated this resource, leaving out any that are already here */
+  public void addSignposts(List<ValidationMessage> list) {
+    for (ValidationMessage vm : list) {
+      boolean found = false;
+      for (ValidationMessage existing : signposts) {
+        found = found || existing.preciseMatch(vm);
+      }
+      if (!found) {
+        signposts.add(vm);
+      }
+    }
   }
   
   public boolean getProvenance() {

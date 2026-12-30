@@ -2982,6 +2982,7 @@ public class XVerAnalysisEngine implements IMultiMapRendererAdvisor {
     SimpleWorkerContext ctxt = new SimpleWorkerContext.SimpleWorkerContextBuilder(vdr5.getModelContext()).withTerminologyCachePath(Utilities.path(path, "input-cache", "xv-tx", "r2")).fromPackage(npm, ldr, true);
     ctxt.connectToTSServer(ldr.txFactory(), "https://tx.fhir.org", "Java Client", null, null);
     ctxt.setExpansionParameters(new Parameters());
+    ctxt.seal();
     return ctxt;
   }
 
@@ -2992,6 +2993,7 @@ public class XVerAnalysisEngine implements IMultiMapRendererAdvisor {
     SimpleWorkerContext ctxt = new SimpleWorkerContext.SimpleWorkerContextBuilder(vdr5.getModelContext()).withTerminologyCachePath(Utilities.path(path, "input-cache", "xv-tx", "r3")).fromPackage(npm, ldr, true);
     ctxt.connectToTSServer(ldr.txFactory(), "https://tx.fhir.org", "Java Client", null, null);
     ctxt.setExpansionParameters(new Parameters());
+    ctxt.seal();
     return ctxt;
   }
 
@@ -3002,6 +3004,7 @@ public class XVerAnalysisEngine implements IMultiMapRendererAdvisor {
     SimpleWorkerContext ctxt = new SimpleWorkerContext.SimpleWorkerContextBuilder(vdr5.getModelContext()).withTerminologyCachePath(Utilities.path(path, "input-cache", "xv-tx", "r4")).fromPackage(npm, ldr, true);
     ctxt.connectToTSServer(ldr.txFactory(), "https://tx.fhir.org", "Java Client", null, null);
     ctxt.setExpansionParameters(new Parameters());
+    ctxt.seal();
     return ctxt;
   }
 
@@ -3012,6 +3015,7 @@ public class XVerAnalysisEngine implements IMultiMapRendererAdvisor {
     SimpleWorkerContext ctxt = new SimpleWorkerContext.SimpleWorkerContextBuilder(vdr5.getModelContext()).withTerminologyCachePath(Utilities.path(path, "input-cache", "xv-tx", "r4b")).fromPackage(npm, ldr, true);
     ctxt.connectToTSServer(ldr.txFactory(), "https://tx.fhir.org", "Java Client", null, null);
     ctxt.setExpansionParameters(new Parameters());
+    ctxt.seal();
     return ctxt;
   }
 
@@ -3022,6 +3026,7 @@ public class XVerAnalysisEngine implements IMultiMapRendererAdvisor {
     SimpleWorkerContext ctxt = new SimpleWorkerContext.SimpleWorkerContextBuilder(vdr5.getModelContext()).withTerminologyCachePath(Utilities.path(path, "input-cache", "xv-tx", "r5")).fromPackage(npm, ldr, true);
     ctxt.connectToTSServer(ldr.txFactory(), "https://tx.fhir.org", "Java Client", null, null);
     ctxt.setExpansionParameters(new Parameters());
+    ctxt.seal();
     return ctxt;
   }
 

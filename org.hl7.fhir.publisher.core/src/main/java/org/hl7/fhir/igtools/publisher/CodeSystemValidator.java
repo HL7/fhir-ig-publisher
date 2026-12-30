@@ -44,7 +44,7 @@ import org.hl7.fhir.services.context.IWorkerContext;
 import org.hl7.fhir.model.core.CodeSystem;
 import org.hl7.fhir.model.core.CodeSystem.ConceptDefinitionComponent;
 import org.hl7.fhir.services.xver.XVerExtensionManager;
-import org.hl7.fhir.services.validation.ValidatorSession;
+import org.hl7.fhir.validation.ValidatorSession;
 import org.hl7.fhir.utilities.validation.ValidationMessage;
 import org.hl7.fhir.utilities.validation.ValidationMessage.IssueType;
 import org.hl7.fhir.validation.BaseValidator;
@@ -67,11 +67,11 @@ public class CodeSystemValidator extends BaseValidator {
     super(context, xverManager);
   }
 
-  public List<ValidationMessage> validate(ValidatorSettings settings, ValidatorSession session, CodeSystem cs, boolean forBuild) {
+  public List<ValidationMessage> validate(ValidatorSession session, CodeSystem cs, boolean forBuild) {
     List<ValidationMessage> errors = new ArrayList<ValidationMessage>();
 
     // this is an invariant on CodeSystem, but the invariant is wrong in R3, and doesn't work 
-    checkCodesUnique(new ValidationFrame(settings, session, errors), cs, errors);
+    checkCodesUnique(new ValidationFrame(session, errors), cs, errors);
     return errors;
   }
 

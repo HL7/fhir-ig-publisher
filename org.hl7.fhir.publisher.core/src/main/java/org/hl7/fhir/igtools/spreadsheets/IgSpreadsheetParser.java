@@ -34,7 +34,7 @@ import java.util.Set;
 import org.hl7.fhir.exceptions.FHIRException;
 import org.hl7.fhir.igtools.publisher.FetchedFile;
 import org.hl7.fhir.services.conformance.profile.ProfileUtilities;
-import org.hl7.fhir.services.context.ContextUtilities;
+import org.hl7.fhir.services.utilities.StructureDefinitionUtilities;
 import org.hl7.fhir.standalone.context.SimpleWorkerContext;
 import org.hl7.fhir.model.extensions.ExtensionDefinitions;
 import org.hl7.fhir.model.extensions.ExtensionUtilities;
@@ -303,7 +303,7 @@ public class IgSpreadsheetParser {
         sd.setBaseDefinition(sd.getDifferential().getElementFirstRep().getTypeList().get(0).getProfileList().get(0).getValue());
       else
         sd.setBaseDefinition("http://hl7.org/fhir/StructureDefinition/"+sd.getType());
-      if (!context.getResourceNames().contains(sd.getType()) && !new ContextUtilities(context).getTypeNames().contains(sd.getType()))
+      if (!context.getResourceNames().contains(sd.getType()) && !StructureDefinitionUtilities.getTypeNames(context).contains(sd.getType()))
         throw new Exception("Unknown Resource "+sd.getType());
     }
     sd.getDifferential().getElementFirstRep().getTypeList().clear();

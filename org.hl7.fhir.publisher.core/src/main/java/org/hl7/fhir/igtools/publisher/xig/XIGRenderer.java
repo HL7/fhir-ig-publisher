@@ -12,7 +12,7 @@ import org.hl7.fhir.exceptions.FHIRException;
 import org.hl7.fhir.igtools.publisher.xig.XIGInformation.CanonicalResourceUsage;
 import org.hl7.fhir.services.conformance.profile.BindingResolution;
 import org.hl7.fhir.services.conformance.profile.ProfileKnowledgeProvider;
-import org.hl7.fhir.services.context.ContextUtilities;
+import org.hl7.fhir.services.utilities.StructureDefinitionUtilities;
 import org.hl7.fhir.model.utilities.formats.OutputStyle;
 import org.hl7.fhir.model.core.formats.JsonParser;
 import org.hl7.fhir.model.core.*;
@@ -325,7 +325,7 @@ public class XIGRenderer extends XIGHandler implements ProfileKnowledgeProvider 
   }
 
   private void renderResource(String pid, CanonicalResource cr) throws FHIRException, IOException, EOperationOutcome {
-    new RendererFactory().factory(cr, rc).renderResource(ResourceWrapper.forResource(rc.getContextUtilities(), cr));
+    new RendererFactory().factory(cr, rc).renderResource(ResourceWrapper.forResource(rc.getWorker(), cr));
     String s = new XhtmlComposer(false, true).compose(cr.getText().getDiv());
     try (FileOutputStream out = new FileOutputStream(Utilities.path(target, cr.getUserString("filebase")+".json"))) {
       new JsonParser(info.getCtxt().getModelContext()).setOutputStyle(OutputStyle.PRETTY).compose(out, cr);
@@ -338,7 +338,7 @@ public class XIGRenderer extends XIGHandler implements ProfileKnowledgeProvider 
 
   @Override
   public boolean isDatatype(String typeSimple) {
-    return new ContextUtilities(info.getCtxt()).isDatatype(typeSimple);
+    return StructureDefinitionUtilities.isDatatype(info.getCtxt(), typeSimple);
   }
 
   @Override
@@ -349,7 +349,7 @@ public class XIGRenderer extends XIGHandler implements ProfileKnowledgeProvider 
 
   @Override
   public boolean isResource(String typeSimple) {
-    return new ContextUtilities(info.getCtxt()).isResource(typeSimple);
+    return info.getCtxt().typeServices().isResource(typeSimple);
   }
 
   @Override

@@ -11,6 +11,7 @@ public class CliParams {
 	public static final String SSRF_PROTECTION_ENABLED_PARAM = "-ssrf-protection-enabled";
 
 	public static final String THREADS = "-threads";
+	public static final String THREADED = "-threaded";
 
 	public static String getNamedParam(String[] args, String param) {
 	  boolean found = false;
@@ -39,28 +40,47 @@ public class CliParams {
 	  return values;
 	}
 
+	/** what "*" in fhir-settings.json comes to, on a machine with at least that many cores: more threads than this gain very little */
+	public static final int OPTIMAL_THREADS = 10;
+
 	/**
-	 * The -threads setting: how many threads, beyond its own, the publisher may use for work that it can do
-	 * in parallel.
+	 * How many threads the publisher may use for work that it can do in parallel. -threads {n} is the user's
+	 * number, whatever the machine has; -threaded leaves it to the publisher, which uses one thread per core.
+	 * If neither is on the command line, the "threads" setting in fhir-settings.json applies: a number, which
+	 * is used as it is, or "*", for which the publisher uses {@link #OPTIMAL_THREADS} threads, or one per core
+	 * if the machine has fewer cores than that.
 	 *
 	 * @param cores the number of cores (Runtime.availableProcessors())
-	 * @return the number asked for, but no more than cores - 1; 0 if the parameter isn't there
-	 * @throws IllegalArgumentException if the value isn't a whole number of 0 or more
+	 * @param setting the "threads" setting from fhir-settings.json; null if there isn't one
+	 * @return the number of threads; 0 if nothing asks for any
+	 * @throws IllegalArgumentException if -threads or the setting isn't a whole number of 0 or more (or, for the setting, "*")
 	 */
-	public static int getThreads(String[] args, int cores) {
-	  if (!hasNamedParam(args, THREADS)) {
+	public static int getThreads(String[] args, int cores, String setting) {
+	  if (hasNamedParam(args, THREADS)) {
+		return parseThreads(getNamedParam(args, THREADS), THREADS);
+	  }
+	  if (hasNamedParam(args, THREADED)) {
+		return cores;
+	  }
+	  if (setting == null) {
 		return 0;
 	  }
-	  String value = getNamedParam(args, THREADS);
+	  if ("*".equals(setting.trim())) {
+		return Math.min(OPTIMAL_THREADS, cores);
+	  }
+	  return parseThreads(setting, "\"threads\" in fhir-settings.json");
+	}
+
+	private static int parseThreads(String value, String source) {
 	  try {
 		int threads = Integer.parseInt(value == null ? "" : value.trim());
 		if (threads >= 0) {
-		  return Math.min(threads, Math.max(0, cores - 1));
+		  return threads;
 		}
 	  } catch (NumberFormatException e) {
 		// reported below
 	  }
-	  throw new IllegalArgumentException(THREADS+" needs a whole number of 0 or more, not '"+value+"'");
+	  throw new IllegalArgumentException(source+" needs a whole number of 0 or more"+(THREADS.equals(source) ? "" : " or \"*\"")+", not '"+value+"'");
 	}
 
 	public static boolean hasNamedParam(String[] args, String param) {

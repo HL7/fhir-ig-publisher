@@ -96,7 +96,8 @@ public class InvariantExtractor {
     try {
       FilesystemPackageCacheManager pcm = new FilesystemPackageCacheManager.Builder().build();
       NpmPackage npm = pcm.loadPackage("hl7.fhir.r5.core");
-      IWorkerContext context = new SimpleWorkerContext.SimpleWorkerContextBuilder(ModelContext.fullCoreContext()).withAllowLoadingDuplicates(true).fromPackage(npm);
+      SimpleWorkerContext context = new SimpleWorkerContext.SimpleWorkerContextBuilder(ModelContext.fullCoreContext()).withAllowLoadingDuplicates(true).fromPackage(npm);
+      context.seal();
       return new FHIRPathEngine(context);
     } catch (Exception e) {
       System.err.println("Warning: Could not initialize FHIRPath engine: " + e.getMessage());

@@ -9,7 +9,6 @@ import java.util.Set;
 
 import org.hl7.fhir.exceptions.FHIRException;
 import org.hl7.fhir.standalone.context.CanonicalResourceManager;
-import org.hl7.fhir.services.context.ContextUtilities;
 import org.hl7.fhir.services.context.IWorkerContext;
 import org.hl7.fhir.model.extensions.ExtensionUtilities;
 import org.hl7.fhir.model.core.Enumerations.PublicationStatus;
@@ -37,7 +36,6 @@ public class MappingSummaryRenderer {
   }
 
   private IWorkerContext context;
-  private ContextUtilities cu;
   private List<String> canonicals = new ArrayList<>();
   private RenderingContext rc;
   
@@ -46,7 +44,6 @@ public class MappingSummaryRenderer {
   public MappingSummaryRenderer(IWorkerContext context, RenderingContext rc) {
     super();
     this.context = context;
-    cu = new ContextUtilities(context);
     this.rc = rc;
   }
 
@@ -122,7 +119,7 @@ public class MappingSummaryRenderer {
         x.an(mode+"-"+map.getId(), " ");
         x.h4().tx(map.getTitle()+" ("+(map.getStatus() == PublicationStatus.ACTIVE ? "Ready for Use" : map.getStatus().getDisplay())+
             (ExtensionUtilities.getStandardsStatus(map) != null ? "/"+ ExtensionUtilities.getStandardsStatus(map).toDisplay() : "")+")");
-        new org.hl7.fhir.services.renderers.StructureMapRenderer(rc).buildNarrative(new RenderingStatus(), x, ResourceWrapper.forResource(rc.getContextUtilities(), map));
+        new org.hl7.fhir.services.renderers.StructureMapRenderer(rc).buildNarrative(new RenderingStatus(), x, ResourceWrapper.forResource(rc.getWorker(), map));
       }
     }
     return new XhtmlComposer(false, false).compose(x); 

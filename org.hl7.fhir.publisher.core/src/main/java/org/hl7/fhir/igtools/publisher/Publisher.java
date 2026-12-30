@@ -106,7 +106,6 @@ import org.hl7.fhir.utilities.validation.ValidationMessage.IssueType;
 import org.hl7.fhir.utilities.validation.ValidationMessage.Source;
 import org.hl7.fhir.utilities.xhtml.HierarchicalTableGenerator;
 import org.hl7.fhir.utilities.xhtml.XhtmlNode;
-import org.hl7.fhir.validation.SQLiteINpmPackageIndexBuilderDBImpl;
 import org.hl7.fhir.validation.instance.utils.ValidationContext;
 
 import static org.hl7.fhir.igtools.publisher.CliParams.SSRF_PROTECTION_ENABLED_PARAM;
@@ -179,7 +178,6 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
     processor = new PublisherProcessor(settings);
     generator = new PublisherGenerator(settings);
 
-    NpmPackageIndexBuilder.setExtensionFactory(new SQLiteINpmPackageIndexBuilderDBImpl.SQLiteINpmPackageIndexBuilderDBImplFactory());
   }
 
 
@@ -653,6 +651,14 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
       processor.checkLanguage();
       processor.loadConformance2();
       processor.checkSignBundles();
+
+      // Everything is loaded, and the snapshots and narratives have been generated: from here on the resources in the
+      // context are only read (validated, rendered), so it's sealed, which freezes them. Anything that still tries to
+      // change one finds out at once
+      log("Sealing the context");
+      pf.context.seal();
+      // and so is the validator: its services are settled, and it may be used from more than one thread (-threads)
+      pf.validator.seal();
 
       if (!settings.isValidationOff()) {
         log("Validating Resources");
@@ -2092,12 +2098,17 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
     return s;
   }
 
-  /** reads -threads into the settings and, if it was given, says how many extra threads the run may use */
+  /**
+   * reads -threads / -threaded, or failing those the "threads" setting in fhir-settings.json, into the settings
+   * and, if that allows any threads, says how many the run may use and where the number came from
+   */
   private static void setThreadsValue(String[] args, Publisher self) {
     int cores = Runtime.getRuntime().availableProcessors();
-    self.settings.setThreads(CliParams.getThreads(args, cores));
-    if (CliParams.hasNamedParam(args, CliParams.THREADS)) {
-      System.out.println("Using up to " + self.settings.getThreads() + " extra thread(s) (-threads " + CliParams.getNamedParam(args, CliParams.THREADS).trim() + ", " + cores + " cores)");
+    self.settings.setThreads(CliParams.getThreads(args, cores, FhirSettings.getThreads()));
+    if (self.settings.getThreads() > 0) {
+      boolean fromSettings = !CliParams.hasNamedParam(args, CliParams.THREADS) && !CliParams.hasNamedParam(args, CliParams.THREADED);
+      System.out.println("Using up to " + self.settings.getThreads() + " thread(s) for work that can be done in parallel (" + cores + " cores"
+          + (fromSettings ? ", from \"threads\" in fhir-settings.json" : "") + ")");
     }
   }
 
@@ -2351,8 +2362,13 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
           }
         }
         if (source != null) {
-          source.addFoundExample(example);
-          example.getFoundProfiles().add(profile.getUrl());
+          // examples are validated on more than one thread with -threads, and any of them can conform to this profile
+          synchronized (source) {
+            source.addFoundExample(example);
+          }
+          synchronized (example) {
+            example.getFoundProfiles().add(profile.getUrl());
+          }
         }
       }
     }

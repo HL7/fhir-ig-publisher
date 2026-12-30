@@ -111,7 +111,7 @@ public class RapidoTracker {
   public static final String PHASE_HTML = "html";
   public static final String PHASE_SHEETS = "sheets";
 
-  private static final int STATE_VERSION = 7;
+  private static final int STATE_VERSION = 8;
 
   private final PublisherFields pf;
   private final String stateFile;
@@ -1350,10 +1350,13 @@ public class RapidoTracker {
     if (sources == null) {
       return null;
     }
-    // the validator attaches the profiles it validated an element against to the element, for the qa page's signposts
-    if (!restoreSignposts(r.getElement(), rv.getJsonArray("signposts"), res)) {
+    // the validator's record of the profiles it validated each element against, for the qa page's signposts
+    List<ValidationMessage> signposts = restoreSignposts(rv.getJsonArray("signposts"), res);
+    if (signposts == null) {
       return null;
     }
+    r.getSignposts().clear();
+    r.getSignposts().addAll(signposts);
     for (FetchedResource source : sources) {
       source.addFoundExample(r);
       r.getFoundProfiles().add(((CanonicalResource) source.getResource()).getUrl());
@@ -1414,7 +1417,7 @@ public class RapidoTracker {
       }
       msgs.add(m);
     }
-    JsonArray signposts = recordSignposts(r.getElement(), errs);
+    JsonArray signposts = recordSignposts(r.getSignposts(), errs);
     if (signposts == null) {
       return;
     }
@@ -1423,112 +1426,56 @@ public class RapidoTracker {
   }
 
   /**
-   * The messages the validator attached to the elements of the resource (Element.addMessage(): the profiles it
-   * validated each element against), with where each element is (the index of each child from the root) and its path.
-   * A message that is also one of the resource's messages is recorded as its index there, so that it comes back as the
-   * same object, as in a stock build. null if a message can't be saved.
+   * The signposts of the resource (the validator's record of the profiles it validated each element against), in
+   * order. A signpost that is also one of the resource's messages is recorded as its index there, so that it comes
+   * back as the same object, as in a stock build. null if a signpost can't be saved.
    */
-  static JsonArray recordSignposts(Element root, List<ValidationMessage> errs) {
+  static JsonArray recordSignposts(List<ValidationMessage> signposts, List<ValidationMessage> errs) {
     JsonArray res = new JsonArray();
     Map<ValidationMessage, Integer> index = new IdentityHashMap<>();
     for (int i = 0; i < errs.size(); i++) {
       index.putIfAbsent(errs.get(i), i);
     }
-    return root == null || recordSignposts(root, "", index, res) ? res : null;
-  }
-
-  private static boolean recordSignposts(Element e, String at, Map<ValidationMessage, Integer> index, JsonArray res) {
-    if (e.hasMessages()) {
-      JsonObject o = new JsonObject();
-      o.add("at", at);
-      o.add("path", String.valueOf(e.getPath()));
-      JsonArray msgs = o.forceArray("messages");
-      for (ValidationMessage vm : e.getMessages()) {
-        Integer i = index.get(vm);
-        if (i != null) {
-          msgs.add(i);
-        } else {
-          JsonObject m = writeMessage(vm);
-          if (m == null) {
-            return false;
-          }
-          msgs.add(m);
+    for (ValidationMessage vm : signposts) {
+      Integer i = index.get(vm);
+      if (i != null) {
+        res.add(i);
+      } else {
+        JsonObject m = writeMessage(vm);
+        if (m == null) {
+          return null;
         }
-      }
-      res.add(o);
-    }
-    if (e.hasChildren()) {
-      int i = 0;
-      for (Element c : e.getChildList()) {
-        if (!recordSignposts(c, at.isEmpty() ? Integer.toString(i) : at+"."+i, index, res)) {
-          return false;
-        }
-        i++;
+        res.add(m);
       }
     }
-    return true;
+    return res;
   }
 
   /**
-   * Attaches the messages recordSignposts() recorded to the elements of the resource, as validating it would have.
-   * false (and nothing attached) if an element isn't where it was, or a message can't be read.
+   * The signposts recordSignposts() recorded, as validating the resource would have produced them. null if the
+   * record isn't there, or one of them can't be read.
    *
    * @param msgs the resource's messages, as restored
    */
-  static boolean restoreSignposts(Element root, JsonArray signposts, List<ValidationMessage> msgs) {
-    if (signposts == null || root == null) {
-      return signposts != null && signposts.size() == 0;
+  static List<ValidationMessage> restoreSignposts(JsonArray signposts, List<ValidationMessage> msgs) {
+    if (signposts == null) {
+      return null;
     }
-    Map<Element, List<ValidationMessage>> found = new LinkedHashMap<>();
-    for (JsonElement je : signposts.getItems()) {
-      if (!(je instanceof JsonObject)) {
-        return false;
+    List<ValidationMessage> list = new ArrayList<>();
+    for (JsonElement m : signposts.getItems()) {
+      ValidationMessage vm = null;
+      if (m instanceof JsonObject) {
+        vm = readMessage((JsonObject) m);
+      } else if (m instanceof JsonNumber) {
+        Integer i = ((JsonNumber) m).getInteger();
+        vm = i != null && i >= 0 && i < msgs.size() ? msgs.get(i) : null;
       }
-      JsonObject o = (JsonObject) je;
-      Element e = root;
-      String at = o.asString("at");
-      if (at == null) {
-        return false;
+      if (vm == null || !vm.isSignpost()) {
+        return null;
       }
-      if (!at.isEmpty()) {
-        for (String s : at.split("\\.")) {
-          int i;
-          try {
-            i = Integer.parseInt(s);
-          } catch (NumberFormatException ex) {
-            return false;
-          }
-          if (!e.hasChildren() || i < 0 || i >= e.getChildList().size()) {
-            return false;
-          }
-          e = e.getChildList().get(i);
-        }
-      }
-      if (!String.valueOf(e.getPath()).equals(o.asString("path")) || o.getJsonArray("messages") == null) {
-        return false;
-      }
-      List<ValidationMessage> list = new ArrayList<>();
-      for (JsonElement m : o.getJsonArray("messages").getItems()) {
-        ValidationMessage vm = null;
-        if (m instanceof JsonObject) {
-          vm = readMessage((JsonObject) m);
-        } else if (m instanceof JsonNumber) {
-          Integer i = ((JsonNumber) m).getInteger();
-          vm = i != null && i >= 0 && i < msgs.size() ? msgs.get(i) : null;
-        }
-        if (vm == null) {
-          return false;
-        }
-        list.add(vm);
-      }
-      found.put(e, list);
+      list.add(vm);
     }
-    for (Map.Entry<Element, List<ValidationMessage>> e : found.entrySet()) {
-      for (ValidationMessage vm : e.getValue()) {
-        e.getKey().addMessage(vm);
-      }
-    }
-    return true;
+    return list;
   }
 
   /**

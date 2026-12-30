@@ -34,6 +34,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -224,6 +226,11 @@ public class HTMLInspector {
       return targets;
     }
 
+    /** the targets are all found when the file is loaded: after that, they can only be read */
+    void sealTargets() {
+      targets = Collections.unmodifiableSet(targets);
+    }
+
     public String getFilename() {
       return filename;
     }
@@ -251,6 +258,8 @@ public class HTMLInspector {
   private static final String PLAIN_LANG_INSERTION = "\n<!--PlainLangHeader--><div id=\"plain-lang-box\" data-pl-package=\"{0}\" data-pl-version=\"{1}\">Plain Language Summary goes here</div><script src=\"https://hl7.org/fhir/plain-lang.js\"></script><script type=\"application/javascript\" src=\"https://hl7.org/fhir/history-cm.js\"> </script><!--EndPlainLangHeader-->";
 
   private boolean strict;
+  // how many threads the user allows for work that can be done in parallel (-threads / -threaded / fhir-settings.json); 0 or 1: none
+  private int threads;
   @Getter private String rootFolder;
   private List<SpecMapManager> specs;
   private List<LinkedSpecification> linkSpecs;
@@ -287,9 +296,8 @@ public class HTMLInspector {
   private List<String> parseProblems = new ArrayList<>();
   private List<String> publishBoxProblems = new ArrayList<>();
   private Set<String> exceptions = new HashSet<>();
-  private boolean referencesValidatorPack;
   private Map<String, List<String>> trackedFragments;
-  private Set<String> foundFragments = new HashSet<>();
+  private Set<String> foundFragments = java.util.concurrent.ConcurrentHashMap.newKeySet(); // pages are checked on several threads
   private Map<String, String> visibleFragments = new HashMap<>();
   private List<FetchedFile> sources;
   private IPublisherModule module;
@@ -304,19 +312,8 @@ public class HTMLInspector {
   private Map<String, List<ExternalReference>> externalReferencesByUrl = new HashMap<>();
   private Map<String, XhtmlNode> imageRefs = new HashMap<>();
   private Map<String, String> copyrights = new HashMap<>();
-  // the text of the last parent of a text node with a copyright mark, while the tree hasn't changed since: when a
-  // big element (e.g. the json of a large code system) holds many marked text nodes, getting the text of the
-  // whole element again for every one of them was quadratic
-  private XhtmlNode copyrightParent;
-  private String copyrightParentText;
-  private int copyrightParentTreeChanges;
-  // the number of changes checkLinks() has made to the text of the tree
-  private int linkCheckTreeChanges;
   // once a page has this many uses of the marks, the rest aren't recorded: the page gets one entry saying so instead
   private static final int MAX_COPYRIGHT_USES_PER_PAGE = 20;
-  // the uses of the marks found on the current page so far, and whether all the ones recorded were in renderings
-  private int copyrightUses;
-  private boolean copyrightUsesAllRenderings;
   private boolean noCIBuildIssues;
   private String packageId;
   private String version;
@@ -365,6 +362,7 @@ public class HTMLInspector {
     HTMLInspector res = new HTMLInspector(context, rootFolder, specs, linkSpecs, log, canonical, packageId, version, trackedFragments, sources,
         module, isCIBuild, fragmentUses, relatedIGs, noCIBuildIssues, langList, rendererFactory);
     res.strict = strict;
+    res.threads = threads;
     res.publishing = publishing;
     res.otherlinks.addAll(otherlinks);
     res.manual = new ArrayList<>(manual);
@@ -392,6 +390,8 @@ public class HTMLInspector {
     // list new or updated files
     List<String> loadList = new ArrayList<>();
     listFiles(rootFolder, loadList);
+    // in path order, as the pages are checked: what is reported about loading the files doesn't depend on the order the file system lists them in
+    Collections.sort(loadList);
     log.logMessage("found "+Integer.toString(loadList.size())+" files");
     // all of the output, including the folders not otherwise checked
     checkServerSideFiles();
@@ -403,13 +403,45 @@ public class HTMLInspector {
     // load files
     int i = 0;
     int c = loadList.size() / 40;
+    List<FileLoad> loads = new ArrayList<>();
     for (String s : loadList) {
-      loadFile(s, rootFolder, messages);
-      if (i == c) {
-        System.out.print(".");
-        i = 0;
+      loads.add(new FileLoad(s, rootFolder));
+    }
+    // with threads, the files are loaded on them; either way what the loads found is taken here, in the order of the list
+    java.util.concurrent.ExecutorService pool = threads > 1 && loads.size() > 1 ? newPool("html-load") : null;
+    try {
+      List<java.util.concurrent.Future<Void>> running = new ArrayList<>();
+      if (pool != null) {
+        for (FileLoad load : loads) {
+          running.add(pool.submit(() -> {
+            load.run();
+            return null;
+          }));
+        }
       }
-      i++;
+      for (int n = 0; n < loads.size(); n++) {
+        FileLoad load = loads.get(n);
+        String s = load.s;
+        if (pool == null) {
+          load.run();
+        } else {
+          waitFor(running.get(n));
+        }
+        messages.addAll(load.messages);
+        if (load.parseProblem != null) {
+          parseProblems.add(load.parseProblem);
+        }
+        cache.put(s, load.lf);
+        if (i == c) {
+          System.out.print(".");
+          i = 0;
+        }
+        i++;
+      }
+    } finally {
+      if (pool != null) {
+        pool.shutdownNow();
+      }
     }
     System.out.println();
 
@@ -438,39 +470,167 @@ public class HTMLInspector {
     boolean first = true;
     i = 0;
     c = cache.size() / 40;
+    List<PageCheck> pages = new ArrayList<>();
     for (String s : sorted(cache.keySet())) {
-      log.logDebugMessage(ILoggingService.LogCategory.HTML, "Check "+s);
-      LoadedFile lf = cache.get(s);
-      // 'history.html' is generated by the publication process (it becomes the
-      // directory of published versions). If this IG build also produces a
-      // root-level history.html, the published version overwrites it and the
-      // build's content is silently lost - so warn the author to rename the page.
-      if (s.length() > rootFolder.length() && "history.html".equals(s.substring(rootFolder.length()+1))) {
-        messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.BUSINESSRULE, s,
-                "This IG generates a page named 'history.html'. That file name is reserved by the publication process, which replaces it with the directory of published versions when the IG is published, so the content generated here will be overwritten and lost. Rename the page to something else (e.g. test-history.html).",
-                IssueSeverity.WARNING));
-      }
-      if (lf.getHl7State() != null && !lf.getHl7State()) {
-        boolean check = true;
-        for (String pattern : exemptHtmlPatterns ) {
-          if (lf.path.matches(pattern)) {
-            check = false;
-            break;
-          }
+      pages.add(new PageCheck(cache.get(s), s, pages.isEmpty() ? null : pages.get(pages.size() - 1)));
+    }
+    // with threads, the pages are checked on them; either way what the checks found is taken here, in page order, so
+    // that whatever is reported once for several pages is reported for the first of them, however the threads ran
+    pool = threads > 1 && pages.size() > 1 ? newPool("html-check") : null;
+    try {
+      List<java.util.concurrent.Future<Void>> running = new ArrayList<>();
+      if (pool != null) {
+        for (PageCheck page : pages) {
+          running.add(pool.submit(() -> {
+            page.run();
+            return null;
+          }));
         }
-        if (check && !lf.isExempt()) {
-          if (requirePublishBox) {
-            messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.NOTFOUND, s, "The html source does not contain the publish box"
-                    + (first ? " "+RELEASE_HTML_MARKER+" (see note at https://confluence.hl7.org/spaces/FHIR/pages/66930646/FHIR+Implementation+Guide+Publishing+Requirements#FHIRImplementationGuidePublishingRequirements-PublishBox)" : ""), IssueSeverity.ERROR));
-          } else if (first) {
-            messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.NOTFOUND, s, "The html source does not contain the publish box; this is recommended for publishing support",
-                    "The html source does not contain the publish box; this is recommended for publishing support  (see note at https://confluence.hl7.org/spaces/FHIR/pages/66930646/FHIR+Implementation+Guide+Publishing+Requirements#FHIRImplementationGuidePublishingRequirements-PublishBox). Note that this is mandatory for HL7 specifications, and on the ci-build, but in other cases it's still recommended (this is only reported once, but applies for all pages)", IssueSeverity.INFORMATION));
+      }
+      for (int n = 0; n < pages.size(); n++) {
+        PageCheck page = pages.get(n);
+        String s = page.s;
+        LoadedFile lf = page.lf;
+        log.logDebugMessage(ILoggingService.LogCategory.HTML, "Check "+s);
+        // 'history.html' is generated by the publication process (it becomes the
+        // directory of published versions). If this IG build also produces a
+        // root-level history.html, the published version overwrites it and the
+        // build's content is silently lost - so warn the author to rename the page.
+        if (s.length() > rootFolder.length() && "history.html".equals(s.substring(rootFolder.length()+1))) {
+          messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.BUSINESSRULE, s,
+                  "This IG generates a page named 'history.html'. That file name is reserved by the publication process, which replaces it with the directory of published versions when the IG is published, so the content generated here will be overwritten and lost. Rename the page to something else (e.g. test-history.html).",
+                  IssueSeverity.WARNING));
+        }
+        if (lf.getHl7State() != null && !lf.getHl7State()) {
+          boolean check = true;
+          for (String pattern : exemptHtmlPatterns ) {
+            if (lf.path.matches(pattern)) {
+              check = false;
+              break;
+            }
+          }
+          if (check && !lf.isExempt()) {
+            if (requirePublishBox) {
+              messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.NOTFOUND, s, "The html source does not contain the publish box"
+                      + (first ? " "+RELEASE_HTML_MARKER+" (see note at https://confluence.hl7.org/spaces/FHIR/pages/66930646/FHIR+Implementation+Guide+Publishing+Requirements#FHIRImplementationGuidePublishingRequirements-PublishBox)" : ""), IssueSeverity.ERROR));
+            } else if (first) {
+              messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.NOTFOUND, s, "The html source does not contain the publish box; this is recommended for publishing support",
+                      "The html source does not contain the publish box; this is recommended for publishing support  (see note at https://confluence.hl7.org/spaces/FHIR/pages/66930646/FHIR+Implementation+Guide+Publishing+Requirements#FHIRImplementationGuidePublishingRequirements-PublishBox). Note that this is mandatory for HL7 specifications, and on the ci-build, but in other cases it's still recommended (this is only reported once, but applies for all pages)", IssueSeverity.INFORMATION));
 
+            }
+            publishBoxProblems.add(s.substring(rootFolder.length()+1));
+            first = false;
           }
-          publishBoxProblems.add(s.substring(rootFolder.length()+1));
-          first = false;
+        }
+        if (pool == null) {
+          page.run();
+        } else {
+          waitFor(running.get(n));
+        }
+        takeResults(page, messages);
+        pages.set(n, null);
+        if (i == c) {
+          System.out.print(".");
+          i = 0;
+        }
+        i++;
+      }
+    } finally {
+      if (pool != null) {
+        pool.shutdownNow();
+      }
+    }
+    System.out.println();
+
+    log.logDebugMessage(ILoggingService.LogCategory.HTML, "Checking Other Links");
+    // check other links:
+    for (StringPair sp : otherlinks) {
+      checkResolveLink(sp.source, null, null, sp.link, sp.text, messages, null, new XhtmlNode(NodeType.Element, "p").tx(sp.text), null, null);
+    }
+
+    log.logDebugMessage(ILoggingService.LogCategory.HTML, "Sorting Conformance Clauses");
+    csHandler.renderConfHomes();
+    csHandler.generateRequirementsInstance(messages);
+    log.logDebugMessage(ILoggingService.LogCategory.HTML, "Done checking");
+
+    for (String s : trackedFragments.keySet()) {
+      if (!foundFragments.contains(s)) {
+        if (trackedFragments.get(s).size() > 1) {
+          messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.NOTFOUND, s, "An HTML fragment from the set "+trackedFragments.get(s)+" is not included anywhere in the produced implementation guide",
+                  "An HTML fragment from the set "+trackedFragments.get(s)+" is not included anywhere in the produced implementation guide", IssueSeverity.WARNING));
+        } else {
+          messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.NOTFOUND, s, "The HTML fragment '"+trackedFragments.get(s).get(0)+"' is not included anywhere in the produced implementation guide",
+                  "The HTML fragment '"+trackedFragments.get(s).get(0)+"' is not included anywhere in the produced implementation guide", IssueSeverity.WARNING));
         }
       }
+    }
+    return messages;
+  }
+
+  /**
+   * The check of one page: read it, parse it, run the checks on it, and save it if they changed it. All the state
+   * that belongs to the page is here, and so are the messages about it, which check() adds to the build's messages
+   * once the page is done, so that they come out in page order whenever (and wherever) the page was checked.
+   *
+   * What a page check still shares with the others is in HTMLInspector: the files and their link targets (only
+   * read by now), and what the checks collect across the pages (links, external references, copyrights, fragments,
+   * conformance clauses, the script messages that are counted, not repeated)
+   */
+  private class PageCheck {
+    private final LoadedFile lf;
+    private final String s; // the full path of the file
+    private final List<ValidationMessage> messages = new ArrayList<ValidationMessage>();
+    private boolean referencesValidatorPack;
+    // the text of the last parent of a text node with a copyright mark, while the tree hasn't changed since: when a
+    // big element (e.g. the json of a large code system) holds many marked text nodes, getting the text of the
+    // whole element again for every one of them was quadratic
+    private XhtmlNode copyrightParent;
+    private String copyrightParentText;
+    private int copyrightParentTreeChanges;
+    // the number of changes checkLinks() has made to the text of the tree
+    private int linkCheckTreeChanges;
+    // the uses of the marks found on the page so far, and whether all the ones recorded were in renderings
+    private int copyrightUses;
+    private boolean copyrightUsesAllRenderings = true;
+    // what the page found that goes into what the build collects across the pages: taken by takeResults(), in page order
+    private int links;
+    private final Map<String, String> visibleFragments = new LinkedHashMap<>();
+    private final Map<String, String> copyrights = new LinkedHashMap<>();
+    private final Map<String, XhtmlNode> imageRefs = new LinkedHashMap<>();
+    private final List<ExternalReferenceUse> externalReferences = new ArrayList<>();
+    // the messages about inline scripts, with the script: the same script on several pages is reported once, and counted
+    private final Map<ValidationMessage, String> scriptMessages = new IdentityHashMap<>();
+    // the page before this one, until its conformance clauses have been read: they are read a page at a time, in page
+    // order, because what the reading of one page does depends on the pages before it (numbering, duplicates)
+    private PageCheck previous;
+    private final java.util.concurrent.CompletableFuture<Void> clausesRead = new java.util.concurrent.CompletableFuture<>();
+
+    PageCheck(LoadedFile lf, String s, PageCheck previous) {
+      this.lf = lf;
+      this.s = s;
+      this.previous = previous;
+    }
+
+    void run() throws IOException {
+      try {
+        check();
+      } finally {
+        clausesRead.complete(null);
+        previous = null;
+        copyrightParent = null;
+        copyrightParentText = null;
+      }
+    }
+
+    /** waits until the conformance clauses of all the pages before this one have been read */
+    private void waitForClausesOfEarlierPages() {
+      if (previous != null) {
+        previous.clausesRead.join();
+        previous = null;
+      }
+    }
+
+    private void check() throws IOException {
       // read the page once for the fragment checks and the parse
       String src = FileUtilities.fileToString(lf.filename);
       checkFragmentIds(src);
@@ -498,16 +658,20 @@ public class HTMLInspector {
               "The html source is not well formed: "+note, IssueSeverity.WARNING).setMessageId("HTML_NOT_WELL_FORMED"));
         }
         BooleanHolder bh = new BooleanHolder(false);
-        csHandler.readConformanceClauses(lf, x, bh, new BooleanHolder(false), messages);
+        waitForClausesOfEarlierPages();
+        try {
+          csHandler.readConformanceClauses(lf, x, bh, new BooleanHolder(false), messages);
+        } finally {
+          clausesRead.complete(null);
+        }
         try {
           processAsMarkdown(lf, x);
         } catch (Exception e) {
           messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.INVALID, s, "Illegal HTML: "+e.getMessage(), IssueSeverity.WARNING));
         }
-        referencesValidatorPack = false;
         DuplicateAnchorTracker dat = new DuplicateAnchorTracker();
         Stack<XhtmlNode> stack = new Stack<XhtmlNode>();
-        checkVisibleFragments(lf.path, stack, x);
+        checkVisibleFragments(lf.path, stack, x, visibleFragments);
         checkLanguage(s, x, messages);
         boolean headingsShifted = false;
         if (!isBuildReportPage(lf.path)) {
@@ -520,10 +684,6 @@ public class HTMLInspector {
             headingsShifted = applyPageHeadingLevel(s, x, messages);
           }
         }
-        copyrightParent = null;
-        copyrightParentText = null;
-        copyrightUses = 0;
-        copyrightUsesAllRenderings = true;
         // on the ci-build (and for publication) the browser enforces the script rules too: every page starts with the
         // content security policy, which the template puts there (site.data.fhir.csp)
         if (activeContentStops() && x.getElement("html") != null && !PageScriptPolicy.hasPolicyFirst(x)) {
@@ -564,37 +724,164 @@ public class HTMLInspector {
           }
         }
       }
-      if (i == c) {
-        System.out.print(".");
-        i = 0;
-      }
-      i++;
-    }
-    System.out.println();
-
-    log.logDebugMessage(ILoggingService.LogCategory.HTML, "Checking Other Links");
-    // check other links:
-    for (StringPair sp : otherlinks) {
-      checkResolveLink(sp.source, null, null, sp.link, sp.text, messages, null, new XhtmlNode(NodeType.Element, "p").tx(sp.text), null);
     }
 
-    log.logDebugMessage(ILoggingService.LogCategory.HTML, "Sorting Conformance Clauses");
-    csHandler.renderConfHomes();
-    csHandler.generateRequirementsInstance(messages);
-    log.logDebugMessage(ILoggingService.LogCategory.HTML, "Done checking");
-
-    for (String s : trackedFragments.keySet()) {
-      if (!foundFragments.contains(s)) {
-        if (trackedFragments.get(s).size() > 1) {
-          messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.NOTFOUND, s, "An HTML fragment from the set "+trackedFragments.get(s)+" is not included anywhere in the produced implementation guide",
-                  "An HTML fragment from the set "+trackedFragments.get(s)+" is not included anywhere in the produced implementation guide", IssueSeverity.WARNING));
-        } else {
-          messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.NOTFOUND, s, "The HTML fragment '"+trackedFragments.get(s).get(0)+"' is not included anywhere in the produced implementation guide",
-                  "The HTML fragment '"+trackedFragments.get(s).get(0)+"' is not included anywhere in the produced implementation guide", IssueSeverity.WARNING));
+    private NodeChangeType checkLinks(LoadedFile lf, String s, String path, XhtmlNode x, String uuid, List<ValidationMessage> messages, boolean inPre, DuplicateAnchorTracker dat, XhtmlNode parent) throws IOException {
+      boolean changed = false;
+      if (x.getName() != null) {
+        path = path + "/"+ x.getName();
+      } else {
+        if (x.getContent() != null && x.getContent().contains("validator.pack")) {
+          referencesValidatorPack = true;
         }
       }
+      // not the content of a script or style: code like "function(c)" isn't a use of (C)
+      if (x.getNodeType() == NodeType.Text && !(parent != null && Utilities.existsInList(parent.getName(), "script", "style"))) {
+        String tx = x.allText().toUpperCase();
+        if (tx.contains("©") || tx.contains("®") || tx.contains("(R)") || tx.contains("(TM)") || tx.contains("(C)") ) {
+          noteCopyrightUse(parent == null ? tx : null, parent, FileUtilities.getRelativePath(rootFolder, lf.filename));
+        }
+      }
+      if ("title".equals(x.getName()) && Utilities.noString(x.allText())) {
+        x.addText("?html-link?");
+        linkCheckTreeChanges++;
+      }
+      // html element and attribute names aren't case sensitive: <SCRIPT> is a script, HREF is an href
+      String en = x.getName() == null ? null : x.getName().toLowerCase(Locale.ROOT);
+      if ("a".equals(en) && htmlAttr(x, "href") != null) {
+        changed = checkResolveLink(s, x.getLocation(), path, htmlAttr(x, "href"), x.allText(), messages, uuid, x, parent, this);
+      }
+      if ("a".equals(en) && htmlAttr(x, "name") != null) {
+        dat.seeAnchor(htmlAttr(x, "name"));
+      }
+      if (x.hasAttribute("id")) {
+        dat.seeId(x.getAttribute("id"));
+      }
+      if ("img".equals(en) && htmlAttr(x, "src") != null) {
+        changed = checkResolveImageLink(s, x.getLocation(), path, htmlAttr(x, "src"), messages, uuid, x, this) || changed;
+      }
+      if ("area".equals(en) && htmlAttr(x, "href") != null) {
+        changed = checkResolveLink(s, x.getLocation(), path, htmlAttr(x, "href"), htmlAttr(x, "coords"), messages, uuid, x, parent, this) || changed;
+      }
+      if ("link".equals(en)) {
+        changed = checkLinkElement(s, x.getLocation(), path, htmlAttr(x, "href"), messages, uuid) || changed;
+      }
+      if ("script".equals(en)) {
+        checkScriptElement(s, x.getLocation(), path, x, messages, this);
+      }
+      String nuid = genID(lf);
+      boolean nchanged = false;
+      boolean nSelfChanged = false;
+      for (XhtmlNode c : x.getChildNodes()) {
+        NodeChangeType ct = checkLinks(lf, s, path, c, nuid, messages, inPre || "pre".equals(x.getName()), dat, x);
+        if (ct == NodeChangeType.SELF) {
+          nSelfChanged = true;
+          nchanged = true;
+        } else if (ct == NodeChangeType.CHILD) {
+          nchanged = true;
+        }
+      }
+      if (nSelfChanged) {
+        XhtmlNode a = new XhtmlNode(NodeType.Element);
+        a.setName("a").setAttribute("name", nuid).addText("\u200B");
+        x.addChildNode(0, a);
+        linkCheckTreeChanges++;
+      }
+      if (changed)
+        return NodeChangeType.SELF;
+      else if (nchanged)
+        return NodeChangeType.CHILD;
+      else
+        return NodeChangeType.NONE;
     }
-    return messages;
+
+    /**
+     * Records a use of one of the copyright / trademark marks for the IP review. Past MAX_COPYRIGHT_USES_PER_PAGE on
+     * one page, the rest aren't recorded (and their text isn't worked out): the page gets one entry saying that the scan
+     * stopped, so it can be looked at directly. No such entry is added if all the uses recorded were in renderings of
+     * resources, since those aren't listed anyway (and a code system with displays like "Right (R)" has a lot of them)
+     */
+    private void noteCopyrightUse(String text, XhtmlNode parent, String src) {
+      copyrightUses++;
+      if (copyrightUses <= MAX_COPYRIGHT_USES_PER_PAGE) {
+        String s = text != null ? text : copyrightParentText(parent);
+        copyrights.put(s, src);
+        if (!IPViewRenderer.isRendering(s)) {
+          copyrightUsesAllRenderings = false;
+        }
+      } else if (copyrightUses == MAX_COPYRIGHT_USES_PER_PAGE + 1 && !copyrightUsesAllRenderings) {
+        copyrights.put("More than "+MAX_COPYRIGHT_USES_PER_PAGE+" uses of \u00A9, \u00AE, (R), (TM) or (C) on "+src+": stopped looking for them there - check the page directly", src);
+      }
+    }
+
+    private String copyrightParentText(XhtmlNode parent) {
+      if (parent != copyrightParent || linkCheckTreeChanges != copyrightParentTreeChanges) {
+        copyrightParent = parent;
+        copyrightParentTreeChanges = linkCheckTreeChanges;
+        copyrightParentText = parent.allText();
+      }
+      return copyrightParentText;
+    }
+  }
+
+  /**
+   * Takes what the check of a page found into what the build collects across the pages. This is called for the pages
+   * in page order, whatever order they were checked in, so anything that is recorded once for several pages is recorded
+   * for the first of them
+   */
+  private void takeResults(PageCheck page, List<ValidationMessage> messages) {
+    for (ValidationMessage vm : page.messages) {
+      String js = page.scriptMessages.get(vm);
+      if (js == null) {
+        messages.add(vm);
+      } else if (jsmsgs.containsKey(js)) {
+        jsmsgs.get(js).incCount();
+      } else {
+        messages.add(vm);
+        jsmsgs.put(js, vm);
+      }
+    }
+    links = links + page.links;
+    for (Map.Entry<String, String> e : page.visibleFragments.entrySet()) {
+      visibleFragments.putIfAbsent(e.getKey(), e.getValue());
+    }
+    for (Map.Entry<String, String> e : page.copyrights.entrySet()) {
+      copyrights.putIfAbsent(e.getKey(), e.getValue());
+    }
+    for (Map.Entry<String, XhtmlNode> e : page.imageRefs.entrySet()) {
+      imageRefs.putIfAbsent(e.getKey(), e.getValue());
+    }
+    for (ExternalReferenceUse use : page.externalReferences) {
+      recordExternalReference(use.type, use.ref, use.x, use.text, use.source);
+    }
+  }
+
+  /** a pool of as many threads as the user allows (see setThreads) */
+  private java.util.concurrent.ExecutorService newPool(String name) {
+    return java.util.concurrent.Executors.newFixedThreadPool(threads, r -> {
+      Thread t = new Thread(r, name);
+      t.setDaemon(true);
+      return t;
+    });
+  }
+
+  /** waits for work on another thread to finish; if it failed, fails here in the same way */
+  private void waitFor(java.util.concurrent.Future<Void> work) throws IOException {
+    try {
+      work.get();
+    } catch (java.util.concurrent.ExecutionException e) {
+      if (e.getCause() instanceof IOException) {
+        throw (IOException) e.getCause();
+      } else if (e.getCause() instanceof RuntimeException) {
+        throw (RuntimeException) e.getCause();
+      } else if (e.getCause() instanceof Error) {
+        throw (Error) e.getCause();
+      }
+      throw new FHIRException(e.getCause());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new FHIRException("Interrupted while checking the html", e);
+    }
   }
 
   private void processAsMarkdown(LoadedFile lf, XhtmlNode x) throws IOException {
@@ -612,7 +899,7 @@ public class HTMLInspector {
     conv.convert(x);
   }
 
-  private void checkVisibleFragments(String pageName, Stack<XhtmlNode> stack, XhtmlNode x) {
+  private void checkVisibleFragments(String pageName, Stack<XhtmlNode> stack, XhtmlNode x, Map<String, String> visibleFragments) {
     if (x.getNodeType() == NodeType.Comment) {
       String s = x.getContent();
       if (s != null && s.startsWith("$$")) {
@@ -623,7 +910,7 @@ public class HTMLInspector {
     } else {
       stack.push(x);
       for (XhtmlNode child : x.getChildNodes()) {
-        checkVisibleFragments(pageName, stack, child);
+        checkVisibleFragments(pageName, stack, child, visibleFragments);
       }
       stack.pop();
     }
@@ -695,7 +982,7 @@ public class HTMLInspector {
     boolean ok = true;
     if (node.getNodeType() == NodeType.Element & "img".equals(node.getName()) && node.getAttribute("src") != null) {
       String src = node.getAttribute("src");
-      if (!src.startsWith("#") && !checkImgSourceExists(filename, src, node)) {
+      if (!src.startsWith("#") && !checkImgSourceExists(filename, src, node, null)) {
         String msg = "Img Source '"+src+"' at '"+xpath+(node.hasAttribute("alt") ? "' for '"+node.getAttribute("alt")+"'" : "")+" does not resolve";
         errors.add(new ValidationMessage(Source.HtmlChecker, IssueType.INVALID, path, msg, msg, IssueSeverity.ERROR).setRuleDate("2024-02-08"));
       }
@@ -710,7 +997,7 @@ public class HTMLInspector {
 
 
   private boolean isKnownTarget(String target, BooleanHolder bh, XhtmlNode x, String filename, XhtmlNode parent) throws IOException {
-    return checkTarget(filename, target, target, new StringBuilder(), bh, x, parent);
+    return checkTarget(filename, target, target, new StringBuilder(), bh, x, parent, null);
   }
 
   private boolean isKnownImgTarget(String target) {
@@ -783,82 +1070,103 @@ public class HTMLInspector {
     }
   }
 
-  private void loadFile(String s, String base, List<ValidationMessage> messages) throws IOException {
-    log.logDebugMessage(ILoggingService.LogCategory.HTML, "Load "+s);
+  /**
+   * The load of one file: read it, fill in its publish box, parse it, and list the targets in it that links can point
+   * to. Everything the load finds is kept here - the record of the file, the messages about it, and whether it
+   * couldn't be parsed - and check() takes it from here, file by file in the order of the list, so that what is
+   * reported is in that order whenever (and wherever) the file was loaded. A load changes nothing in HTMLInspector,
+   * and the only file it writes is its own
+   */
+  private class FileLoad {
+    private final String s; // the full path of the file
+    private final String base;
+    private final List<ValidationMessage> messages = new ArrayList<ValidationMessage>();
+    private String parseProblem; // the name of the file, if it couldn't be parsed
+    private LoadedFile lf;
 
-    File f = ManagedFileAccess.file(s);
-    Boolean hl7State = null;
-    XhtmlNode x = null;
-    boolean htmlName = OutputFileSecurity.kind(f.getName()) == OutputFileSecurity.FileKind.PAGE;
-    boolean lr = false;
-    try {
-      // files that aren't markup aren't read in full; the parser would give up at the first character
-      if (htmlName || startsWithTag(f)) {
-        String src = FileUtilities.fileToString(f);
-        lr = src.contains("lang-redirects.js");
-        hl7State = src.contains(RELEASE_HTML_MARKER);
-        String rootTag = rootStartTag(src);
-        if (hl7State && (htmlName || isHtmlOrSvg(rootTag))) {
-          // fill in the publish box before parsing, so the page is parsed once, as it is written
-          try {
-            src = fillPublishBox(src, f, getLang(rootTag));
-          } catch (IOException e1) {
-            hl7State = false;
+    FileLoad(String s, String base) {
+      this.s = s;
+      this.base = base;
+    }
+
+    void run() throws IOException {
+      log.logDebugMessage(ILoggingService.LogCategory.HTML, "Load "+s);
+
+      File f = ManagedFileAccess.file(s);
+      Boolean hl7State = null;
+      XhtmlNode x = null;
+      boolean htmlName = OutputFileSecurity.kind(f.getName()) == OutputFileSecurity.FileKind.PAGE;
+      boolean lr = false;
+      try {
+        // files that aren't markup aren't read in full; the parser would give up at the first character
+        if (htmlName || startsWithTag(f)) {
+          String src = FileUtilities.fileToString(f);
+          lr = src.contains("lang-redirects.js");
+          hl7State = src.contains(RELEASE_HTML_MARKER);
+          String rootTag = rootStartTag(src);
+          if (hl7State && (htmlName || isHtmlOrSvg(rootTag))) {
+            // fill in the publish box before parsing, so the page is parsed once, as it is written
+            try {
+              src = fillPublishBox(src, f, getLang(rootTag));
+            } catch (IOException e1) {
+              hl7State = false;
+            }
+          }
+          x = new XhtmlParser().setBrowserMode(true).setMustBeWellFormed(strict).parse(src, null);
+          if (x.getElement("html")==null && x.getElement("svg")==null && !htmlName) {
+            // We don't want resources being treated as HTML.  We'll check the HTML of the narrative in the page representation
+            x = null;
           }
         }
-        x = new XhtmlParser().setBrowserMode(true).setMustBeWellFormed(strict).parse(src, null);
-        if (x.getElement("html")==null && x.getElement("svg")==null && !htmlName) {
-          // We don't want resources being treated as HTML.  We'll check the HTML of the narrative in the page representation
-          x = null;
+      } catch (FHIRFormatError | IOException e) {
+        x = null;
+        if (htmlName || !(e.getMessage().startsWith("Unable to Parse HTML - does not start with tag.") || e.getMessage().startsWith("Malformed XHTML"))) {
+          // a page that can't be read can't be checked: it could have anything in it, so on the ci-build it stops the build
+          messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.STRUCTURE, s, e.getMessage()+(activeContentStops() ? " (a page that can't be read can't be checked for script)" : ""),
+              activeContentStops() ? IssueSeverity.FATAL : IssueSeverity.ERROR).setLocationLink(makeLocal(f.getAbsolutePath())).setMessageId("HTML_PARSING_FAILED"));
+          parseProblem = f.getName();
         }
       }
-    } catch (FHIRFormatError | IOException e) {
-      x = null;
-      if (htmlName || !(e.getMessage().startsWith("Unable to Parse HTML - does not start with tag.") || e.getMessage().startsWith("Malformed XHTML"))) {
-        // a page that can't be read can't be checked: it could have anything in it, so on the ci-build it stops the build
-        messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.STRUCTURE, s, e.getMessage()+(activeContentStops() ? " (a page that can't be read can't be checked for script)" : ""),
-            activeContentStops() ? IssueSeverity.FATAL : IssueSeverity.ERROR).setLocationLink(makeLocal(f.getAbsolutePath())).setMessageId("HTML_PARSING_FAILED"));
-        parseProblems.add(f.getName());
+      if (x == null) {
+        // not checked as html, so the publish box and language redirect states don't apply
+        hl7State = null;
+        lr = false;
       }
-    }
-    if (x == null) {
-      // not checked as html, so the publish box and language redirect states don't apply
-      hl7State = null;
-      lr = false;
-    }
-    LoadedFile lf = new LoadedFile(s, getPath(s, base), f.lastModified(), iteration, hl7State, Utilities.existsInList(f.getName(), "searchform.html"), x != null);
-    lf.isLangRedirect = lr;
-    cache.put(s, lf);
-    if (x != null && x.getElement("svg") != null) {
-      lf.exempt = true;
-    }
-    if (x != null) {
-      checkHtmlStructure(s, x, messages);
-      listTargets(x, lf.getTargets());
-    } else if (!htmlName) {
-      checkNonPageFile(f, messages);
-    }
+      lf = new LoadedFile(s, getPath(s, base), f.lastModified(), iteration, hl7State, Utilities.existsInList(f.getName(), "searchform.html"), x != null);
+      lf.isLangRedirect = lr;
+      if (x != null && x.getElement("svg") != null) {
+        lf.exempt = true;
+      }
+      if (x != null) {
+        checkHtmlStructure(s, x, messages);
+        listTargets(x, lf.getTargets());
+      } else if (!htmlName) {
+        checkNonPageFile(f, messages);
+      }
+      // every target of the file is known now, and what checks the links only reads them
+      lf.sealTargets();
 
-    // ok, now check for XSS safety:
-    // this is presently disabled; it's not clear whether oWasp is worth trying out for the purpose we are seeking (XSS safety)
+      // ok, now check for XSS safety:
+      // this is presently disabled; it's not clear whether oWasp is worth trying out for the purpose we are seeking (XSS safety)
 
-    //
-    //    HtmlPolicyBuilder pp = new HtmlPolicyBuilder();
-    //    pp
-    //      .allowStandardUrlProtocols().allowAttributes("title").globally()
-    //      .allowElements("html", "head", "meta", "title", "body", "span", "link", "nav", "button")
-    //      .allowAttributes("xmlns", "xml:lang", "lang", "charset", "name", "content", "id", "class", "href", "rel", "sizes", "data-no-external", "target", "data-target", "data-toggle", "type", "colspan").globally();
-    //
-    //    PolicyFactory policy = Sanitizers.FORMATTING.and(Sanitizers.LINKS).and(Sanitizers.BLOCKS).and(Sanitizers.IMAGES).and(Sanitizers.STYLES).and(Sanitizers.TABLES).and(pp.toFactory());
-    //
-    //    String source;
-    //    try {
-    //      source = TextFile.fileToString(s);
-    //      HtmlChangeListenerContext ctxt = new HtmlChangeListenerContext(messages, s);
-    //      String sanitized = policy.sanitize(source, new HtmlSanitizerObserver(), ctxt);
-    //    } catch (IOException e) {
-    //      messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.STRUCTURE, s, "failed security testing: "+e.getMessage(), IssueSeverity.ERROR));
-    //    }
+      //
+      //    HtmlPolicyBuilder pp = new HtmlPolicyBuilder();
+      //    pp
+      //      .allowStandardUrlProtocols().allowAttributes("title").globally()
+      //      .allowElements("html", "head", "meta", "title", "body", "span", "link", "nav", "button")
+      //      .allowAttributes("xmlns", "xml:lang", "lang", "charset", "name", "content", "id", "class", "href", "rel", "sizes", "data-no-external", "target", "data-target", "data-toggle", "type", "colspan").globally();
+      //
+      //    PolicyFactory policy = Sanitizers.FORMATTING.and(Sanitizers.LINKS).and(Sanitizers.BLOCKS).and(Sanitizers.IMAGES).and(Sanitizers.STYLES).and(Sanitizers.TABLES).and(pp.toFactory());
+      //
+      //    String source;
+      //    try {
+      //      source = TextFile.fileToString(s);
+      //      HtmlChangeListenerContext ctxt = new HtmlChangeListenerContext(messages, s);
+      //      String sanitized = policy.sanitize(source, new HtmlSanitizerObserver(), ctxt);
+      //    } catch (IOException e) {
+      //      messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.STRUCTURE, s, "failed security testing: "+e.getMessage(), IssueSeverity.ERROR));
+      //    }
+    }
   }
 
   private static boolean startsWithTag(File f) throws IOException {
@@ -1657,119 +1965,21 @@ public class HTMLInspector {
     }
   }
 
-  private NodeChangeType checkLinks(LoadedFile lf, String s, String path, XhtmlNode x, String uuid, List<ValidationMessage> messages, boolean inPre, DuplicateAnchorTracker dat, XhtmlNode parent) throws IOException {
-    boolean changed = false;
-    if (x.getName() != null) {
-      path = path + "/"+ x.getName();
-    } else {
-      if (x.getContent() != null && x.getContent().contains("validator.pack")) {
-        referencesValidatorPack = true;
-      }
-    }
-    // not the content of a script or style: code like "function(c)" isn't a use of (C)
-    if (x.getNodeType() == NodeType.Text && !(parent != null && Utilities.existsInList(parent.getName(), "script", "style"))) {
-      String tx = x.allText().toUpperCase();
-      if (tx.contains("©") || tx.contains("®") || tx.contains("(R)") || tx.contains("(TM)") || tx.contains("(C)") ) {
-        noteCopyrightUse(parent == null ? tx : null, parent, FileUtilities.getRelativePath(rootFolder, lf.filename));
-      }
-    }
-    if ("title".equals(x.getName()) && Utilities.noString(x.allText())) {
-      x.addText("?html-link?");
-      linkCheckTreeChanges++;
-    }
-    // html element and attribute names aren't case sensitive: <SCRIPT> is a script, HREF is an href
-    String en = x.getName() == null ? null : x.getName().toLowerCase(Locale.ROOT);
-    if ("a".equals(en) && htmlAttr(x, "href") != null) {
-      changed = checkResolveLink(s, x.getLocation(), path, htmlAttr(x, "href"), x.allText(), messages, uuid, x, parent);
-    }
-    if ("a".equals(en) && htmlAttr(x, "name") != null) {
-      dat.seeAnchor(htmlAttr(x, "name"));
-    }
-    if (x.hasAttribute("id")) {
-      dat.seeId(x.getAttribute("id"));
-    }
-    if ("img".equals(en) && htmlAttr(x, "src") != null) {
-      changed = checkResolveImageLink(s, x.getLocation(), path, htmlAttr(x, "src"), messages, uuid, x) || changed;
-    }
-    if ("area".equals(en) && htmlAttr(x, "href") != null) {
-      changed = checkResolveLink(s, x.getLocation(), path, htmlAttr(x, "href"), htmlAttr(x, "coords"), messages, uuid, x, parent) || changed;
-    }
-    if ("link".equals(en)) {
-      changed = checkLinkElement(s, x.getLocation(), path, htmlAttr(x, "href"), messages, uuid) || changed;
-    }
-    if ("script".equals(en)) {
-      checkScriptElement(s, x.getLocation(), path, x, messages);
-    }
-    String nuid = genID(lf);
-    boolean nchanged = false;
-    boolean nSelfChanged = false;
-    for (XhtmlNode c : x.getChildNodes()) {
-      NodeChangeType ct = checkLinks(lf, s, path, c, nuid, messages, inPre || "pre".equals(x.getName()), dat, x);
-      if (ct == NodeChangeType.SELF) {
-        nSelfChanged = true;
-        nchanged = true;
-      } else if (ct == NodeChangeType.CHILD) {
-        nchanged = true;
-      }
-    }
-    if (nSelfChanged) {
-      XhtmlNode a = new XhtmlNode(NodeType.Element);
-      a.setName("a").setAttribute("name", nuid).addText("\u200B");
-      x.addChildNode(0, a);
-      linkCheckTreeChanges++;
-    }
-    if (changed)
-      return NodeChangeType.SELF;
-    else if (nchanged)
-      return NodeChangeType.CHILD;
-    else
-      return NodeChangeType.NONE;
-  }
-
-  /**
-   * Records a use of one of the copyright / trademark marks for the IP review. Past MAX_COPYRIGHT_USES_PER_PAGE on
-   * one page, the rest aren't recorded (and their text isn't worked out): the page gets one entry saying that the scan
-   * stopped, so it can be looked at directly. No such entry is added if all the uses recorded were in renderings of
-   * resources, since those aren't listed anyway (and a code system with displays like "Right (R)" has a lot of them)
-   */
-  private void noteCopyrightUse(String text, XhtmlNode parent, String src) {
-    copyrightUses++;
-    if (copyrightUses <= MAX_COPYRIGHT_USES_PER_PAGE) {
-      String s = text != null ? text : copyrightParentText(parent);
-      copyrights.put(s, src);
-      if (!IPViewRenderer.isRendering(s)) {
-        copyrightUsesAllRenderings = false;
-      }
-    } else if (copyrightUses == MAX_COPYRIGHT_USES_PER_PAGE + 1 && !copyrightUsesAllRenderings) {
-      copyrights.put("More than "+MAX_COPYRIGHT_USES_PER_PAGE+" uses of \u00A9, \u00AE, (R), (TM) or (C) on "+src+": stopped looking for them there - check the page directly", src);
-    }
-  }
-
-  private String copyrightParentText(XhtmlNode parent) {
-    if (parent != copyrightParent || linkCheckTreeChanges != copyrightParentTreeChanges) {
-      copyrightParent = parent;
-      copyrightParentTreeChanges = linkCheckTreeChanges;
-      copyrightParentText = parent.allText();
-    }
-    return copyrightParentText;
-  }
-
   public String genID(LoadedFile lf) {
     return "l"+lf.getNextId(); // UUID.randomUUID().toString().toLowerCase();
   }
 
-  private void checkScriptElement(String filename, Location loc, String path, XhtmlNode x, List<ValidationMessage> messages) {
+  private void checkScriptElement(String filename, Location loc, String path, XhtmlNode x, List<ValidationMessage> messages, PageCheck page) {
     List<String> srcs = PageScriptPolicy.scriptSources(x); // src, or href / xlink:href for an svg script
     String bad = srcs.stream().filter(src -> !isAllowedScriptSource(src)).findFirst().orElse(null);
     if (bad != null) {
       messages.add(new ValidationMessage(Source.HtmlChecker, IssueType.INVALID, filename+(loc == null ? "" : " at "+loc.toString()), "The <script> src '"+bad+"' is illegal", IssueSeverity.FATAL));
     } else if (srcs.isEmpty() && runsAsScript(x) && x.allText() != null && !x.allText().isBlank()) {
       // no inline script runs on an IG page, whoever wrote it: the publisher's own scripts are in fhir-publisher-scripts.js
+      // the same script on several pages is reported for the first of them, and counted: which is the first is worked out
+      // when the results of the pages are taken, in page order (see takeResults)
       String js = x.allText();
-      if (jsmsgs.containsKey(js)) {
-        ValidationMessage vm = jsmsgs.get(js);
-        vm.incCount();
-      } else {
+      {
         ValidationMessage vm;
         if (activeContentStops()) {
           vm = new ValidationMessage(Source.HtmlChecker, IssueType.INVALID, filename+(path == null ? "" : "#"+path+(loc == null ? "" : " at "+loc.toString())), "The <script> tag in the file '"+filename+"' containing the javascript '"+subset(x.allText())+"'... is illegal - put the script in a  .js file in a trusted template (if it is justified and needed)", IssueSeverity.FATAL);
@@ -1782,7 +1992,7 @@ public class HTMLInspector {
         }
         if (vm != null) {
           messages.add(vm);
-          jsmsgs.put(js, vm);
+          page.scriptMessages.put(vm, js);
         }
       }
     }
@@ -2085,8 +2295,15 @@ public class HTMLInspector {
       return false;
   }
 
-  private boolean checkResolveLink(String filename, Location loc, String path, String ref, String text, List<ValidationMessage> messages, String uuid, XhtmlNode x, XhtmlNode parent) throws IOException {
-    links++;
+  /**
+   * @param page the page check that the link is in, which is told if the link is to validator.pack; null when the link isn't in a page being checked
+   */
+  private boolean checkResolveLink(String filename, Location loc, String path, String ref, String text, List<ValidationMessage> messages, String uuid, XhtmlNode x, XhtmlNode parent, PageCheck page) throws IOException {
+    if (page != null) {
+      page.links++;
+    } else {
+      links++;
+    }
     String fn = makeLocal(filename);
     if (!Utilities.isAbsoluteUrl(ref)) {
       int q = ref.indexOf('?');
@@ -2106,13 +2323,13 @@ public class HTMLInspector {
     if ((rref.startsWith("http:") || rref.startsWith("https:") ) && (rref.endsWith(".sch") || rref.endsWith(".xsd") || rref.endsWith(".shex"))) { // work around for the fact that spec.internals does not track all these minor things
       rref = FileUtilities.changeFileExt(ref, ".html");
     }
-    if (rref.contains("validator.pack")) {
-      referencesValidatorPack = true;
+    if (rref.contains("validator.pack") && page != null) {
+      page.referencesValidatorPack = true;
     }
 
     StringBuilder tgtList = new StringBuilder();
     BooleanHolder bh = new BooleanHolder();
-    boolean resolved = checkTarget(filename, ref, rref, tgtList, bh, x, parent);
+    boolean resolved = checkTarget(filename, ref, rref, tgtList, bh, x, parent, page);
     if (!resolved) {
       if (text == null)
         text = "";
@@ -2130,7 +2347,10 @@ public class HTMLInspector {
     }
   }
 
-  private boolean checkTarget(String filename, String ref, String rref, StringBuilder tgtList, BooleanHolder bh, XhtmlNode x, XhtmlNode parent) throws IOException {
+  /**
+   * @param pageCheck the page check that the link is in, which collects what is found; null when the link isn't in a page being checked
+   */
+  private boolean checkTarget(String filename, String ref, String rref, StringBuilder tgtList, BooleanHolder bh, XhtmlNode x, XhtmlNode parent, PageCheck pageCheck) throws IOException {
     if (rref.startsWith("./")) {
       rref = rref.substring(2);
     }
@@ -2205,7 +2425,7 @@ public class HTMLInspector {
 
     if (Utilities.isAbsoluteFileName(ref)) {
       if (fileExists(ref)) {
-        addExternalReference(ExternalReferenceType.FILE, ref, parent == null ? x : parent, filename);
+        addExternalReference(ExternalReferenceType.FILE, ref, parent == null ? x : parent, filename, pageCheck);
         return true;
       }
     } else if (!Utilities.isAbsoluteUrl(ref) && !rref.startsWith("#") && filename != null) {
@@ -2243,7 +2463,7 @@ public class HTMLInspector {
 
     if (rref.startsWith("http://") || rref.startsWith("https://") || rref.startsWith("ftp://") || rref.startsWith("tel:") || rref.startsWith("urn:")) {
       boolean resolved = true;
-      addExternalReference(ExternalReferenceType.WEB, ref, parent == null ? x : parent, filename);
+      addExternalReference(ExternalReferenceType.WEB, ref, parent == null ? x : parent, filename, pageCheck);
       if (rref.startsWith(canonical)) {
         if (rref.equals(canonical)) {
           resolved = true;
@@ -2315,7 +2535,7 @@ public class HTMLInspector {
             return true;
           else if (f.isLangRedirect) {
             String fn = filename.replace(rootFolder, rootFolder+"/"+csHandler.getPrimaryLang());
-            return checkTarget(fn, ref, rref, tgtList, bh, x, parent);
+            return checkTarget(fn, ref, rref, tgtList, bh, x, parent, pageCheck);
           } else if (f.targets.contains(name) || f.targets.contains(rawFragment(ref))) {
             // a browser looks for the fragment as written, and then percent-decoded (name is decoded)
             return true;
@@ -2359,14 +2579,40 @@ public class HTMLInspector {
     return ref.contains("#") ? ref.substring(ref.indexOf('#') + 1) : null;
   }
 
-  private void addExternalReference(ExternalReferenceType type, String ref, XhtmlNode x, String source) {
+  /** a use of an external reference that a page check found, to go into the list of them when the results of the page are taken */
+  private static class ExternalReferenceUse {
+    private final ExternalReferenceType type;
+    private final String ref;
+    private final XhtmlNode x;
+    private final String text;
+    private final String source;
+
+    ExternalReferenceUse(ExternalReferenceType type, String ref, XhtmlNode x, String text, String source) {
+      this.type = type;
+      this.ref = ref;
+      this.x = x;
+      this.text = text;
+      this.source = source;
+    }
+  }
+
+  private void addExternalReference(ExternalReferenceType type, String ref, XhtmlNode x, String source, PageCheck page) {
     if (ref.contains("hl7.org") || ref.contains("simplifier.net") || ref.contains("fhir.org") || ref.contains("loinc.org") || ref.contains("vsac.nlm.nih.gov") ||
             ref.contains("snomed.org") || ref.contains("iana.org") || ref.contains("ietf.org") || ref.contains("w3.org") || ref.endsWith(".gov") || ref.contains(".gov/")) {
       return;
     }
+    if (page != null) {
+      page.externalReferences.add(new ExternalReferenceUse(type, ref, x, x.allText(), source));
+    } else {
+      recordExternalReference(type, ref, x, x.allText(), source);
+    }
+  }
+
+  /** adds the reference to the list, unless the same reference with the same text is already there */
+  private void recordExternalReference(ExternalReferenceType type, String ref, XhtmlNode x, String text, String source) {
     List<ExternalReference> sameUrl = externalReferencesByUrl.computeIfAbsent(ref, k -> new ArrayList<>());
     for (ExternalReference exr : sameUrl) {
-      if (exr.getType() == type && x.allText().equals(exr.getXhtml().allText())) {
+      if (exr.getType() == type && text.equals(exr.getXhtml().allText())) {
         return;
       }
     }
@@ -2452,9 +2698,9 @@ public class HTMLInspector {
     return filename;
   }
 
-  private boolean checkResolveImageLink(String filename, Location loc, String path, String ref, List<ValidationMessage> messages, String uuid, XhtmlNode src) throws IOException {
-    links++;
-    boolean resolved = checkImgSourceExists(filename, ref, src);
+  private boolean checkResolveImageLink(String filename, Location loc, String path, String ref, List<ValidationMessage> messages, String uuid, XhtmlNode src, PageCheck page) throws IOException {
+    page.links++;
+    boolean resolved = checkImgSourceExists(filename, ref, src, page);
     if (resolved)
       return false;
     else {
@@ -2465,7 +2711,10 @@ public class HTMLInspector {
     }
   }
 
-  private boolean checkImgSourceExists(String filename, String ref, XhtmlNode src) throws IOException {
+  /**
+   * @param pageCheck the page check that the image is in, which collects what is found; null when the image isn't in a page being checked
+   */
+  private boolean checkImgSourceExists(String filename, String ref, XhtmlNode src, PageCheck pageCheck) throws IOException {
     boolean resolved = false;
     if (ref.startsWith("data:"))
       resolved = true;
@@ -2512,7 +2761,9 @@ public class HTMLInspector {
     if (resolved) {
       if (!Utilities.startsWithInList(ref, "icon_", "conf-", "icon-", "tbl_", "data:", "cc0.png", "external.png", "assets/images/") && !ref.contains("hl7.org"))
         if (ref.startsWith("http://") || ref.startsWith("https://")) {
-          addExternalReference(ExternalReferenceType.IMG, ref, src, filename);
+          addExternalReference(ExternalReferenceType.IMG, ref, src, filename, pageCheck);
+        } else if (pageCheck != null) {
+          pageCheck.imageRefs.put(ref, src);
         } else {
           imageRefs.put(ref, src);
         }
@@ -2543,6 +2794,11 @@ public class HTMLInspector {
 
   public void setManual(List<String> manual) {
     this.manual = manual;
+  }
+
+  /** how many threads the files may be loaded and checked on: the user's number, not limited here. 0 or 1 is one thread */
+  public void setThreads(int threads) {
+    this.threads = threads;
   }
 
   public boolean isStrict() {

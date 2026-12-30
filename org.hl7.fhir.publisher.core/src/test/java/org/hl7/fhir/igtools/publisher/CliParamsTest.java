@@ -47,29 +47,47 @@ class CliParamsTest {
 
   @Test
   void getThreads_offByDefault() {
-    assertEquals(0, CliParams.getThreads(new String[]{"-ig", "x"}, 16));
+    assertEquals(0, CliParams.getThreads(new String[]{"-ig", "x"}, 16, null));
     assertEquals(0, new PublisherSettings().getThreads());
   }
 
   @Test
   void getThreads_usesTheNumberAskedFor() {
-    assertEquals(12, CliParams.getThreads(new String[]{"-ig", "x", "-threads", "12"}, 16));
-    assertEquals(0, CliParams.getThreads(new String[]{"-threads", "0"}, 16));
-    assertEquals(4, CliParams.getThreads(new String[]{"-threads", " 4 "}, 16));
+    assertEquals(12, CliParams.getThreads(new String[]{"-ig", "x", "-threads", "12"}, 16, null));
+    assertEquals(0, CliParams.getThreads(new String[]{"-threads", "0"}, 16, null));
+    assertEquals(4, CliParams.getThreads(new String[]{"-threads", " 4 "}, 16, null));
+    assertEquals(64, CliParams.getThreads(new String[]{"-threads", "64"}, 16, null));
   }
 
   @Test
-  void getThreads_capsAtOneLessThanTheCores() {
-    assertEquals(15, CliParams.getThreads(new String[]{"-threads", "15"}, 16));
-    assertEquals(15, CliParams.getThreads(new String[]{"-threads", "64"}, 16));
-    assertEquals(0, CliParams.getThreads(new String[]{"-threads", "4"}, 1));
+  void getThreads_threadedIsOnePerCore() {
+    assertEquals(16, CliParams.getThreads(new String[]{"-ig", "x", "-threaded"}, 16, null));
+  }
+
+  @Test
+  void getThreads_usesTheSettingWhenTheCommandLineSaysNothing() {
+    assertEquals(6, CliParams.getThreads(new String[]{"-ig", "x"}, 16, "6"));
+    assertEquals(64, CliParams.getThreads(new String[]{"-ig", "x"}, 16, "64"));
+    assertEquals(0, CliParams.getThreads(new String[]{"-ig", "x"}, 16, "0"));
+    assertEquals(10, CliParams.getThreads(new String[]{"-ig", "x"}, 16, "*"));
+    assertEquals(4, CliParams.getThreads(new String[]{"-ig", "x"}, 4, "*"));
+  }
+
+  @Test
+  void getThreads_theCommandLineWinsOverTheSetting() {
+    assertEquals(2, CliParams.getThreads(new String[]{"-threads", "2"}, 16, "*"));
+    assertEquals(0, CliParams.getThreads(new String[]{"-threads", "0"}, 16, "*"));
+    assertEquals(16, CliParams.getThreads(new String[]{"-threaded"}, 16, "3"));
   }
 
   @Test
   void getThreads_rejectsValuesThatAreNotACount() {
     for (String v : new String[]{"-1", "two", "1.5", ""}) {
-      assertThrows(IllegalArgumentException.class, () -> CliParams.getThreads(new String[]{"-threads", v}, 16), v);
+      assertThrows(IllegalArgumentException.class, () -> CliParams.getThreads(new String[]{"-threads", v}, 16, null), v);
     }
-    assertThrows(IllegalArgumentException.class, () -> CliParams.getThreads(new String[]{"-ig", "x", "-threads"}, 16));
+    assertThrows(IllegalArgumentException.class, () -> CliParams.getThreads(new String[]{"-ig", "x", "-threads"}, 16, null));
+    for (String v : new String[]{"-1", "all", "1.5"}) {
+      assertThrows(IllegalArgumentException.class, () -> CliParams.getThreads(new String[]{"-ig", "x"}, 16, v), v);
+    }
   }
 }

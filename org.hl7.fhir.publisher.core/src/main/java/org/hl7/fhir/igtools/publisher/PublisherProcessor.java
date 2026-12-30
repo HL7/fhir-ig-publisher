@@ -298,6 +298,8 @@ public class PublisherProcessor extends PublisherBase  {
         for (ProfileVersionAdaptor.ConversionMessage m : log) {
           System.out.println(m.getMessage());
         }
+        // the adaptor has finished adding to the target context and generating snapshots in it: from here it's only read
+        tctxt.seal();
 
         for (FetchedFile f: pf.fileList) {
           f.start("generateOtherVersions");
@@ -587,46 +589,15 @@ public class PublisherProcessor extends PublisherBase  {
     checkURLsUnique();
     checkOIDsUnique();
 
-    for (FetchedFile f : pf.changeList) {
-      f.start("validate");
-      try {
-        logDebugMessage(LogCategory.PROGRESS, " .. validate "+f.getName());
-        logDebugMessage(LogCategory.PROGRESS, " .. "+f.getName());
-        if (!f.getResources().isEmpty()) {
-          FetchedResource r0 = f.getResources().get(0);
-          if (f.getLogical() != null && f.getResources().size() == 1 && !r0.fhirType().equals("Binary")) {
-            throw new Error("Not done yet");
-          } else {
-            for (FetchedResource r : f.getResources()) {
-              if (!r.isValidated()) {
-                logDebugMessage(LogCategory.PROGRESS, "     validating " + r.getTitle());
-//              log("     validating "+r.getTitle());
-                boolean ignoreIdCardinalityCheck = suppressId(f, r);
-                validate(f, r, ignoreIdCardinalityCheck);
-              }
-            }
-            if (f.getLogical() != null && f.getResources().size() == 1 && r0.fhirType().equals("Binary")) {
-              Binary bin = (Binary) r0.getResource();
-              StructureDefinition profile = this.pf.context.fetchResource(StructureDefinition.class, f.getLogical());
-              List<ValidationMessage> errs = new ArrayList<ValidationMessage>();
-              if (profile == null) {
-                errs.add(new ValidationMessage(ValidationMessage.Source.InstanceValidator, ValidationMessage.IssueType.NOTFOUND, "file", this.pf.context.formatMessage(I18nConstants.Bundle_BUNDLE_Entry_NO_LOGICAL_EXPL, r0.getId(), f.getLogical()), ValidationMessage.IssueSeverity.ERROR));
-              } else {
-                FhirFormat fmt = FhirFormat.readFromMimeType(bin.getContentType() == null ? f.getContentType() : bin.getContentType());
-                TimeTracker.Session tts = this.pf.tt.start("validation");
-                List<StructureDefinition> profiles = new ArrayList<>();
-                profiles.add(profile);
-                validate(f, r0, bin, errs, fmt, profiles);
-                tts.end();
-              }
-              processValidationOutcomes(f, r0, errs);
-            }
-          }
-        }
-      } finally {
-        f.finish("validate");
+    int threads = validationThreads();
+    if (threads > 1) {
+      validateInParallel(threads);
+    } else {
+      for (FetchedFile f : pf.changeList) {
+        validateFile(f);
       }
     }
+    orderFoundExamples();
     if (pf.rapido != null) {
       pf.rapido.finishValidation();
       if (!pf.rapido.isCompleteBuild()) {
@@ -636,6 +607,121 @@ public class PublisherProcessor extends PublisherBase  {
     logDebugMessage(LogCategory.PROGRESS, " .. check Profile Examples");
     logDebugMessage(LogCategory.PROGRESS, "gen narratives");
     validateSDs();
+  }
+
+  /**
+   * How many threads validate: what the user allowed (-threads / -threaded), but one when this isn't a complete
+   * build. Rapido decides what to validate again from what the validations before it found, in order, so a build that
+   * reuses validations is validated on one thread
+   */
+  private int validationThreads() {
+    if (pf.rapido != null && !pf.rapido.isCompleteBuild()) {
+      return 1;
+    }
+    return settings.getThreads();
+  }
+
+  /**
+   * Validates the files on as many threads as the user allowed. A file is validated by one thread: its resources in
+   * order, into the file's own list of messages, so what a file says, and the order it says it in, is the same
+   * however many threads there are. The validator, its session and its services are used by all the threads at once.
+   * If the validation of a file throws, the others are finished (or not started), and the first failure in file order
+   * is thrown
+   */
+  private void validateInParallel(int threads) throws Exception {
+    log("Validating on " + threads + " threads");
+    java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads, r -> {
+      Thread t = new Thread(r, "validation");
+      t.setDaemon(true);
+      return t;
+    });
+    try {
+      List<java.util.concurrent.Future<Void>> results = new ArrayList<>();
+      for (FetchedFile f : pf.changeList) {
+        results.add(pool.submit(() -> {
+          validateFile(f);
+          return null;
+        }));
+      }
+      for (java.util.concurrent.Future<Void> result : results) {
+        try {
+          result.get();
+        } catch (java.util.concurrent.ExecutionException e) {
+          if (e.getCause() instanceof Exception) {
+            throw (Exception) e.getCause();
+          } else if (e.getCause() instanceof Error) {
+            throw (Error) e.getCause();
+          }
+          throw e;
+        }
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  /**
+   * The examples that validation found for each profile are put in the order of the files they're in: they're added
+   * as they are validated, which with more than one thread is in no particular order
+   */
+  private void orderFoundExamples() {
+    Map<FetchedResource, Integer> order = new java.util.IdentityHashMap<>();
+    for (FetchedFile f : pf.fileList) {
+      for (FetchedResource r : f.getResources()) {
+        order.put(r, order.size());
+      }
+    }
+    for (FetchedFile f : pf.fileList) {
+      for (FetchedResource r : f.getResources()) {
+        if (r.getFoundExamples().size() > 1) {
+          List<FetchedResource> list = new ArrayList<>(r.getFoundExamples());
+          list.sort(java.util.Comparator.comparingInt(e -> order.getOrDefault(e, Integer.MAX_VALUE)));
+          r.getFoundExamples().clear();
+          r.getFoundExamples().addAll(list);
+        }
+      }
+    }
+  }
+
+  private void validateFile(FetchedFile f) throws Exception {
+    f.start("validate");
+    try {
+      logDebugMessage(LogCategory.PROGRESS, " .. validate "+f.getName());
+      logDebugMessage(LogCategory.PROGRESS, " .. "+f.getName());
+      if (!f.getResources().isEmpty()) {
+        FetchedResource r0 = f.getResources().get(0);
+        if (f.getLogical() != null && f.getResources().size() == 1 && !r0.fhirType().equals("Binary")) {
+          throw new Error("Not done yet");
+        } else {
+          for (FetchedResource r : f.getResources()) {
+            if (!r.isValidated()) {
+              logDebugMessage(LogCategory.PROGRESS, "     validating " + r.getTitle());
+//              log("     validating "+r.getTitle());
+              boolean ignoreIdCardinalityCheck = suppressId(f, r);
+              validate(f, r, ignoreIdCardinalityCheck);
+            }
+          }
+          if (f.getLogical() != null && f.getResources().size() == 1 && r0.fhirType().equals("Binary")) {
+            Binary bin = (Binary) r0.getResource();
+            StructureDefinition profile = this.pf.context.fetchResource(StructureDefinition.class, f.getLogical());
+            List<ValidationMessage> errs = new ArrayList<ValidationMessage>();
+            if (profile == null) {
+              errs.add(new ValidationMessage(ValidationMessage.Source.InstanceValidator, ValidationMessage.IssueType.NOTFOUND, "file", this.pf.context.formatMessage(I18nConstants.Bundle_BUNDLE_Entry_NO_LOGICAL_EXPL, r0.getId(), f.getLogical()), ValidationMessage.IssueSeverity.ERROR));
+            } else {
+              FhirFormat fmt = FhirFormat.readFromMimeType(bin.getContentType() == null ? f.getContentType() : bin.getContentType());
+              TimeTracker.Session tts = this.pf.tt.start("validation");
+              List<StructureDefinition> profiles = new ArrayList<>();
+              profiles.add(profile);
+              validate(f, r0, bin, errs, fmt, profiles);
+              tts.end();
+            }
+            processValidationOutcomes(f, r0, errs);
+          }
+        }
+      }
+    } finally {
+      f.finish("validate");
+    }
   }
 
   void validateSDs() {
@@ -652,8 +738,9 @@ public class PublisherProcessor extends PublisherBase  {
 
   private void validate(FetchedFile f, FetchedResource r, Binary bin, List<ValidationMessage> errs, FhirFormat fmt, List<StructureDefinition> profiles) {
     long ts = System.currentTimeMillis();
-    ValidationFrame frame = new ValidationFrame(this.pf.validatorSettings, this.pf.validatorSession, r.getElement(), errs).setExample(r.isExample());
+    ValidationFrame frame = new ValidationFrame(this.pf.validatorSession, r.getElement(), errs).setExample(r.isExample());
     r.setLogicalElement(this.pf.validator.validate(frame, new ByteArrayInputStream(bin.getContent()), fmt, profiles));
+    r.addSignposts(frame.getSignposts());
     long tf = System.currentTimeMillis();
     if (tf-ts > this.pf.validationLogTime && this.pf.validationLogTime > 0) {
       reportLongValidation(f, r, tf-ts, frame);
@@ -663,8 +750,9 @@ public class PublisherProcessor extends PublisherBase  {
   private void validate(FetchedFile f, FetchedResource r, List<ValidationMessage> errs, List<StructureDefinition> profiles) {
     long ts = System.currentTimeMillis();
     boolean noCheckAggregation = r.isExample() && ExtensionUtilities.readBoolExtension(r.getResEntry(), "http://hl7.org/fhir/tools/StructureDefinition/igpublisher-no-check-aggregation");
-    ValidationFrame frame = new ValidationFrame(this.pf.validatorSettings, this.pf.validatorSession, r.getElement(), errs).setExample(r.isExample()).setNoCheckAggregation(noCheckAggregation);
+    ValidationFrame frame = new ValidationFrame(this.pf.validatorSession, r.getElement(), errs).setExample(r.isExample()).setNoCheckAggregation(noCheckAggregation);
     this.pf.validator.validate(frame, null, r.getElement(), profiles);
+    r.addSignposts(frame.getSignposts());
     long tf = System.currentTimeMillis();
     if (tf-ts > this.pf.validationLogTime && this.pf.validationLogTime > 0) {
       reportLongValidation(f, r, tf-ts, frame);
@@ -673,8 +761,9 @@ public class PublisherProcessor extends PublisherBase  {
 
   private void validate(FetchedFile f, FetchedResource r, List<ValidationMessage> errs, Binary bin) {
     long ts = System.currentTimeMillis();
-    ValidationFrame frame = new ValidationFrame(this.pf.validatorSettings, this.pf.validatorSession, r.getElement(), errs).setExample(r.isExample());
+    ValidationFrame frame = new ValidationFrame(this.pf.validatorSession, r.getElement(), errs).setExample(r.isExample());
     this.pf.validator.validate(frame, new ByteArrayInputStream(bin.getContent()), FhirFormat.readFromMimeType(bin.getContentType() == null ? f.getContentType() : bin.getContentType()));
+    r.addSignposts(frame.getSignposts());
     long tf = System.currentTimeMillis();
     if (tf-ts > this.pf.validationLogTime && this.pf.validationLogTime > 0) {
       reportLongValidation(f, r, tf-ts, frame);
@@ -685,8 +774,9 @@ public class PublisherProcessor extends PublisherBase  {
     long ts = System.currentTimeMillis();
     List<StructureDefinition> profiles = new ArrayList<StructureDefinition>();
     profiles.add(sd);
-    ValidationFrame frame = new ValidationFrame(this.pf.validatorSettings, this.pf.validatorSession, r.getElement(), errs).setExample(r.isExample());
+    ValidationFrame frame = new ValidationFrame(this.pf.validatorSession, r.getElement(), errs).setExample(r.isExample());
     this.pf.validator.validate(frame, new ByteArrayInputStream(bin.getContent()), FhirFormat.readFromMimeType(bin.getContentType() == null ? f.getContentType(): bin.getContentType()), profiles);
+    r.addSignposts(frame.getSignposts());
     long tf = System.currentTimeMillis();
     if (tf-ts > this.pf.validationLogTime && this.pf.validationLogTime > 0) {
       reportLongValidation(f, r, tf-ts, frame);
@@ -695,8 +785,9 @@ public class PublisherProcessor extends PublisherBase  {
 
   private void validate(FetchedFile f, FetchedResource r, List<ValidationMessage> errs, Resource ber) {
     long ts = System.currentTimeMillis();
-    ValidationFrame frame = new ValidationFrame(this.pf.validatorSettings, this.pf.validatorSession, r.getElement(), errs).setExample(r.isExample());
+    ValidationFrame frame = new ValidationFrame(this.pf.validatorSession, r.getElement(), errs).setExample(r.isExample());
     this.pf.validator.validate(frame, ber, ber.getUserString(UserDataNames.map_profile));
+    r.addSignposts(frame.getSignposts());
     long tf = System.currentTimeMillis();
     if (tf-ts > this.pf.validationLogTime && this.pf.validationLogTime > 0) {
       reportLongValidation(f, r, tf-ts, frame);
@@ -705,8 +796,9 @@ public class PublisherProcessor extends PublisherBase  {
 
   private void validate(FetchedFile f, FetchedResource r, List<ValidationMessage> errs) {
     long ts = System.currentTimeMillis();
-    ValidationFrame frame = new ValidationFrame(this.pf.validatorSettings, this.pf.validatorSession, r.getElement(), errs).setExample(r.isExample());
+    ValidationFrame frame = new ValidationFrame(this.pf.validatorSession, r.getElement(), errs).setExample(r.isExample());
     this.pf.validator.validate(frame, null, r.getElement());
+    r.addSignposts(frame.getSignposts());
     long tf = System.currentTimeMillis();
     if (tf-ts > this.pf.validationLogTime && this.pf.validationLogTime > 0) {
       reportLongValidation(f, r, tf-ts, frame);
@@ -1548,7 +1640,7 @@ public class PublisherProcessor extends PublisherBase  {
             if (sd == null) {
               f.getErrors().add(new ValidationMessage(ValidationMessage.Source.ProfileValidator, ValidationMessage.IssueType.INVALID, "StructureDefinition", "Unable to validate - Profile not loaded", ValidationMessage.IssueSeverity.ERROR));
             } else {
-              f.getErrors().addAll(this.pf.pvalidator.validate(new ValidationFrame(this.pf.validatorSettings, this.pf.validatorSession, new ArrayList<>()), sd, false));
+              f.getErrors().addAll(this.pf.pvalidator.validate(new ValidationFrame(this.pf.validatorSession, new ArrayList<>()), sd, false));
               checkJurisdiction(f, (CanonicalResource) r.getResource(), ValidationMessage.IssueSeverity.ERROR, "must");
             }
           } else if (r.getResource() != null && r.getResource() instanceof CanonicalResource) {
@@ -1558,7 +1650,7 @@ public class PublisherProcessor extends PublisherBase  {
             logDebugMessage(LogCategory.PROGRESS, "process CodeSystem: "+r.getId());
             CodeSystem cs = (CodeSystem) r.getResource();
             if (cs != null) {
-              f.getErrors().addAll(this.pf.csvalidator.validate(this.pf.validatorSettings, this.pf.validatorSession, cs, false));
+              f.getErrors().addAll(this.pf.csvalidator.validate(this.pf.validatorSession, cs, false));
             }
           }
         }
@@ -1820,14 +1912,20 @@ public class PublisherProcessor extends PublisherBase  {
 
   private void validate(FetchedFile file, FetchedResource r, boolean ignoreIdCardinalityError) throws Exception {
     if (!passesValidationFilter(r)) {
-      pf.noValidateResources.add(r);
+      synchronized (pf.noValidateResources) {
+        pf.noValidateResources.add(r);
+      }
       return;
     }
     if ("ImplementationGuide".equals(r.fhirType()) && !pf.unknownParams.isEmpty()) {
       file.getErrors().add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.INVALID, file.getName(), "Unknown Parameters: "+ pf.unknownParams.toString(), ValidationMessage.IssueSeverity.WARNING));
     }
 
-    List<ValidationMessage> reused = pf.rapido == null ? null : pf.rapido.reuseValidation(file, r);
+    // rapido keeps what a validation found, to reuse it in the next build - but it works that out from what was found
+    // before it, in order, so it isn't told about validations that are done on more than one thread. (The next build
+    // in rapido mode validates those resources again)
+    boolean tellRapido = pf.rapido != null && validationThreads() <= 1;
+    List<ValidationMessage> reused = !tellRapido ? null : pf.rapido.reuseValidation(file, r);
     if (reused != null) {
       // nothing that the resource depends on has changed since the last build
       processValidationOutcomes(file, r, reused);
@@ -1839,6 +1937,7 @@ public class PublisherProcessor extends PublisherBase  {
     }
     TimeTracker.Session tts = pf.tt.start("validation");
     List<ValidationMessage> errs = new ArrayList<ValidationMessage>();
+    r.getSignposts().clear();
     r.getElement().setUserData(UserDataNames.pub_context_file, file);
     r.getElement().setUserData(UserDataNames.pub_context_resource, r);
     pf.validationFetcher.setIgnoreIdCardinalityError(ignoreIdCardinalityError);
@@ -1874,7 +1973,7 @@ public class PublisherProcessor extends PublisherBase  {
       }
       validate(file, r, errs, profiles);
     }
-    if (pf.rapido != null) {
+    if (tellRapido) {
       pf.rapido.recordValidation(file, r, errs);
     }
     processValidationOutcomes(file, r, errs);

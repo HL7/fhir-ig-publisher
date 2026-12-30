@@ -107,8 +107,22 @@ public class ValidationServices implements IValidatorResourceFetcher, IValidatio
    * isCanonicalResource walks up the base definitions for anything that isn't a known canonical resource name,
    * and the answer only depends on the type name
    */
-  private Map<String, Boolean> canonicalResourceTypes = new HashMap<>();
-  @Getter @Setter boolean ignoreIdCardinalityError;
+  private Map<String, Boolean> canonicalResourceTypes = new java.util.concurrent.ConcurrentHashMap<>();
+
+  /**
+   * Set for the resource that is about to be validated, on the thread that validates it: resources are validated on
+   * more than one thread with -threads, each with its own answer, and isSuppressMessageId() is called on the thread
+   * of the validation that it's asked about
+   */
+  private final ThreadLocal<Boolean> ignoreIdCardinalityError = new ThreadLocal<>();
+
+  public boolean isIgnoreIdCardinalityError() {
+    return Boolean.TRUE.equals(ignoreIdCardinalityError.get());
+  }
+
+  public void setIgnoreIdCardinalityError(boolean value) {
+    ignoreIdCardinalityError.set(value);
+  }
 
   public ValidationServices(IWorkerContext context, IGKnowledgeProvider ipg, ImplementationGuide ig, List<FetchedFile> files, List<NpmPackage> packages,
                             boolean bundleReferencesResolve, List<SpecMapManager> specMaps, List<PublisherUtils.LinkedSpecification> linkSpecMaps, IPublisherModule module, List<String> allLangs) {
@@ -511,7 +525,7 @@ public class ValidationServices implements IValidatorResourceFetcher, IValidatio
   /**
    * @return every url the resources in this IG have in the IG's canonical space, mapped to the types that claim them
    */
-  private Map<String, Set<String>> igUrls() {
+  private synchronized Map<String, Set<String>> igUrls() {
     int builtFrom = resourceCount();
     if (igUrls == null || builtFrom != igUrlsBuiltFrom) {
       Map<String, Set<String>> res = new HashMap<>();
@@ -762,7 +776,7 @@ public class ValidationServices implements IValidatorResourceFetcher, IValidatio
 
   @Override
   public boolean isSuppressMessageId(String path, String messageId, Object... theMessageArguments) {
-    if ("Validation_VAL_Profile_Maximum".equals(messageId) && ignoreIdCardinalityError) {
+    if ("Validation_VAL_Profile_Maximum".equals(messageId) && isIgnoreIdCardinalityError()) {
       String pp = theMessageArguments[1].toString();
       if (Utilities.charCount(pp, '.') == 1) {
         String[] p = pp.split("\\.");

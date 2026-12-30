@@ -1,7 +1,7 @@
 package org.hl7.fhir.igtools.publisher;
 
 import org.hl7.fhir.validation.ValidatorSettings;
-import org.hl7.fhir.services.validation.ValidatorSession;
+import org.hl7.fhir.validation.ValidatorSession;
 import org.hl7.fhir.validation.ValidationFrame;
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -53,13 +53,11 @@ public class ProfileTestCaseExecutor {
   private String rootDir;
   private SimpleWorkerContext context;
   private InstanceValidator validator;
-  private ValidatorSettings settings;
   private ValidatorSession session;
   private List<FetchedFile> files;
   private String localDir;
 
-  public ProfileTestCaseExecutor(String rootDir, SimpleWorkerContext context, InstanceValidator validator, ValidatorSettings settings, ValidatorSession session, List<FetchedFile> files) {
-    this.settings = settings;
+  public ProfileTestCaseExecutor(String rootDir, SimpleWorkerContext context, InstanceValidator validator, ValidatorSession session, List<FetchedFile> files) {
     this.session = session;
     this.rootDir = rootDir;
     this.context = context;
@@ -118,7 +116,7 @@ public class ProfileTestCaseExecutor {
     profiles.add(profile.profile);
     
     FhirFormat fmt = tc.asString("source").contains(".xml") ? FhirFormat.XML : FhirFormat.JSON;
-    validator.validate(new ValidationFrame(settings, session, messages), cnt, fmt, profiles);
+    validator.validate(new ValidationFrame(session, messages), cnt, fmt, profiles);
     boolean passes = true;
     for (ValidationMessage vm : messages) {
       passes = passes && !vm.isError();
@@ -142,7 +140,7 @@ public class ProfileTestCaseExecutor {
       Element expected = Manager.parseSingle(context, new ByteArrayInputStream(ec), FhirFormat.JSON);
       messages = new ArrayList<>();
       mv.setPatternMode(true);
-      mv.compare(messages, "outcome", expected, actual);
+      mv.compare(new ValidationFrame(session, messages), messages, "outcome", expected, actual);
       OperationOutcome moo = OperationOutcomeUtilities.createOutcome(messages);
       for (ValidationMessage vm : messages) {
         outcomeMatches = outcomeMatches && !vm.isError();

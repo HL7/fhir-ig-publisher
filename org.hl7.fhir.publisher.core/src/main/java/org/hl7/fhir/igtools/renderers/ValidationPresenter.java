@@ -183,45 +183,33 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
     }
 
 
+    /**
+     * What the resource was validated against, from the signposts kept with it (the validator's record of what it
+     * validated against which profile), by where in the resource
+     */
     public void analyse(FetchedResource r, boolean only) {
       count = 0;
-      Element e = r.getElement();
-      String root = only ? "" : r.fhirType() + "/"+r.getId()+": ";
+      String key = r.fhirType() + "/"+r.getId()+": ";
+      String root = only ? "" : key;
       StringBuilder b = new StringBuilder();
-      if (!showMessages(b, root, e)) {
-        List<String> paths = new ArrayList<>();
-        for (ValidationMessage vm : r.getErrors()) {
-          if (vm.isSignpost()) {
-            if (!paths.contains(vm.getLocation())) {
-              paths.add(vm.getLocation());
-            }
-          }
-        }
-        for (String path : paths) {
-          List<ValidationMessage> signposts = new ArrayList<>();
-          for (ValidationMessage vm : r.getErrors()) {
-            if (vm.isSignpost() && vm.getLocation().equals(path)) {
-              signposts.add(vm);
-            }
-          }
-          b.append("<li>"+path+": Validated against "+analyse(signposts)+"</li>");
+      List<String> paths = new ArrayList<>();
+      for (ValidationMessage vm : r.getSignposts()) {
+        if (!paths.contains(vm.getLocation())) {
+          paths.add(vm.getLocation());
         }
       }
-      output.append(b.toString());      
-    }
-    
-
-    private boolean showMessages(StringBuilder b, String root, Element e) {
-      boolean ok = false;
-      if (e.hasMessages()) {
-        String s = analyse(e.getMessages());
-        ok = ok || !Utilities.noString(s);
-        b.append("<li>"+root+e.getPath()+": Validated against "+s+"</li>");
+      for (String path : paths) {
+        List<ValidationMessage> signposts = new ArrayList<>();
+        for (ValidationMessage vm : r.getSignposts()) {
+          if (vm.getLocation().equals(path)) {
+            signposts.add(vm);
+          }
+        }
+        // a signpost that was also reported has had the resource put in front of its location
+        String label = path.startsWith(key) ? path.substring(key.length()) : path;
+        b.append("<li>"+root+label+": Validated against "+analyse(signposts)+"</li>");
       }
-      for (Element c : e.getChildList()) {
-        ok = showMessages(b, root, c) || ok;
-      }
-      return ok;
+      output.append(b.toString());
     }
 
     public boolean hasContent() {
@@ -472,9 +460,14 @@ public class ValidationPresenter implements Comparator<FetchedFile> {
     return list;
   }
 
+  /**
+   * Whether the list already has the message. The link to the terminology server's log doesn't count: which entry of
+   * the log an answer is linked to depends on which request for it was answered first, so the same message can turn
+   * up twice with different links, and how many messages a file has must not depend on that
+   */
   private boolean hasMessage(List<ValidationMessage> errors, ValidationMessage newMsg) {
     for (ValidationMessage m : errors) {
-      if (m.preciseMatch(newMsg)) {
+      if (m.preciseMatch(newMsg, false)) {
         return true;
       }
     }

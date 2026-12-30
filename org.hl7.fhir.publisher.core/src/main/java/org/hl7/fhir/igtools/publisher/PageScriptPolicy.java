@@ -144,7 +144,8 @@ public class PageScriptPolicy {
   };
 
   private final String outputRoot;
-  private final Map<String, Set<String>> functionsInFiles = new HashMap<>();
+  // pages and files are checked on several threads
+  private final Map<String, Set<String>> functionsInFiles = new java.util.concurrent.ConcurrentHashMap<>();
 
   public PageScriptPolicy(String outputRoot) {
     this.outputRoot = canonicalPath(new File(outputRoot));
