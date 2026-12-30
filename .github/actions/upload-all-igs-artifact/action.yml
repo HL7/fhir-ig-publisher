@@ -31,6 +31,12 @@ runs:
          done
         done
       shell: bash
+    - name: Summarise the builds
+      # which IGs built with each version, and how long they took: in the all-igs artifact, and on the run's page
+      run: |
+        python3 ./.github/actions/upload-all-igs-artifact/summarise-builds.py ./artifacts ./.github/workflows/igs.json "${{ inputs.expected-ref }}" "${{ inputs.actual-ref }}" ./all-igs/build-times.json > ./all-igs/build-summary.md
+        cat ./all-igs/build-summary.md >> "$GITHUB_STEP_SUMMARY"
+      shell: bash
     - uses: actions/upload-artifact@v4
       with:
         name: all-igs

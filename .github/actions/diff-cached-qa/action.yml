@@ -26,12 +26,16 @@ runs:
       uses: actions/cache@v4
       with:
         key: ${{ env.REPO_KEY }}-${{ inputs.actual-ref }}-${{github.run_id}}
-        path: ${{ github.workspace }}/qa.compare.${{ inputs.actual-ref }}.txt
+        path: |
+          ${{ github.workspace }}/qa.compare.${{ inputs.actual-ref }}.txt
+          ${{ github.workspace }}/build.${{ inputs.actual-ref }}.txt
     - name: Load expected QA artifact from cache
       uses: actions/cache@v4
       with:
         key: ${{ env.REPO_KEY }}-${{ inputs.expected-ref }}-${{github.run_id}}
-        path: ${{ github.workspace }}/qa.compare.${{ inputs.expected-ref }}.txt
+        path: |
+          ${{ github.workspace }}/qa.compare.${{ inputs.expected-ref }}.txt
+          ${{ github.workspace }}/build.${{ inputs.expected-ref }}.txt
     - name: Upload QA compare artifact
       uses: actions/upload-artifact@v4
       with:
@@ -39,6 +43,8 @@ runs:
         path: |
           ${{ github.workspace }}/qa.compare.${{ inputs.expected-ref }}.txt
           ${{ github.workspace }}/qa.compare.${{ inputs.actual-ref }}.txt
+          ${{ github.workspace }}/build.${{ inputs.expected-ref }}.txt
+          ${{ github.workspace }}/build.${{ inputs.actual-ref }}.txt
     - name: Check that the IG Publisher didn't crash
       # if both versions crash in the same way, their QA is the same, but neither built the IG
       run: |

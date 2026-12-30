@@ -1,135 +1,118 @@
-# Description:
-# This script reads the output log of the IG Publisher release build process (either from the filesystem or the URL)
-# It parses the time info, converts the millisecond values to seconds (for visualization purposes),
-# and then plots the results for each tested IG.
-#
-# Usage:
-# Run it from the command line, providing the path or URL as an argument.
-# If no argument is passed, it defaults to the github test-statistics URL
-#
-# For example:
-#   python script.py path/to/yourfile.json
-# or
-#  python script.py https://raw.githubusercontent.com/HL7/fhir-ig-publisher/master/test-statistics.json
-#
-# Output:
-# The plotted graph is stored as a png in a subdirectory:
-# ../data/publisher-build-time-trends/{latest-version}.png
+#!/usr/bin/env python3
+"""
+Plots how long each IG took to build with each release of the IG Publisher, from build-times.json (see
+collect-build-times.py).
 
+usage: plot-ig-builder-auto.py --source build-times.json --output plot-ig-builder-auto.png
+
+* the time axis is logarithmic, so that the big IGs don't crowd out the small ones, and so that a line goes up as much
+  for twice the time, whatever the size of the IG
+* a build that failed is a gap in the line. Where it isn't known whether the build failed, a time that's less than a
+  third of what the IG usually takes is taken to be a failure
+* IGs that never take 30 seconds (the templates) are left out: there's nothing to see but noise
+
+The times up to 2.0.20 are in test-statistics.json. They're from a different computer, so they aren't comparable.
+"""
 import argparse
 import json
+from statistics import median
+
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import requests
-import sys
-import os
-import numpy as np
-import pandas as pd
+from matplotlib.ticker import FuncFormatter, NullFormatter, NullLocator
 
-# Function to parse and sort version numbers
-def parse_version(version):
-    try:
-        major, minor, patch = map(int, version.split('.'))
-        return major, minor, patch
-    except ValueError:
-        return (0, 0, 0)  # Default value for non-version strings
+MIN_SECONDS = 30
+TICKS = [0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 240]
+MARKERS = "os^Dv"
 
-def load_json_data(source):
-    if source.startswith('http://') or source.startswith('https://'):
-        response = requests.get(source)
-        response.raise_for_status()
-        data = response.json()
-    else:
-        with open(source, 'r') as file:
-            data = json.load(file)
-    return data
 
-def calculate_dynamic_width(versions, base_width, additional_width_per_version, max_width):
-    num_versions = len(versions)
-    if num_versions <= 10:
-        return base_width
-    else:
-        additional_width = (num_versions - 10) * additional_width_per_version
-        return min(base_width + additional_width, max_width)
+def load(source):
+    with open(source, encoding="utf-8") as f:
+        releases = json.load(f)["releases"]
+    return dict(sorted(releases.items(), key=lambda r: [int(p) for p in r[0].split(".")]))
 
-def main(source):
-    data = load_json_data(source)
 
-    build_times = {}
-
-    version_keys = [key for key in data.keys() if key[0].isdigit()]
-    sorted_versions = sorted(version_keys, key=parse_version)
-    latest_version = sorted_versions[-1]
-
-    filename = f"{latest_version}.png"
-
-    for version, guides in data.items():
-        if version == 'format-version':
+def read_series(releases):
+    """the minutes that each IG took, by release, with None where it wasn't built"""
+    series = {}
+    for ig in sorted({ig for r in releases.values() for ig in r["igs"]}):
+        builds = [r["igs"].get(ig, {"status": "none", "seconds": None}) for r in releases.values()]
+        known = [b["seconds"] for b in builds if b["status"] in ("built", "unknown") and b["seconds"]]
+        if not known or max(known) < MIN_SECONDS:
             continue
-        for guide, stats in guides.items():
-            if guide in ['sync-date', 'date']:
-                continue
-            guide_name = guide
-            time = stats.get('time', 0) / 1000.0  # Convert to seconds
+        usual = median(known)
+        series[ig] = [b["seconds"] / 60 if b["seconds"] and (b["status"] == "built" or
+                      b["status"] == "unknown" and b["seconds"] >= usual / 3) else None for b in builds]
+    return {ig: s for ig, s in series.items() if any(s)}
 
-            if guide_name not in build_times:
-                build_times[guide_name] = {}
-            build_times[guide_name][version] = time
 
-    # Convert to DataFrame and replace 0 with NaN to show gaps instead of 0s
-    build_times_df = pd.DataFrame(build_times).replace(0, pd.NA)
+def last(values):
+    return next(v for v in reversed(values) if v)
 
-    # Define colormaps
-    cmap1 = plt.get_cmap('tab20', 20)
-    cmap2 = plt.get_cmap('tab20b', 20)
-    combined_colors = []
 
-    def add_colors_from_cmap(cmap, num_colors, color_list):
-        for i in range(num_colors):
-            color_list.append(cmap(i))
+def spread(positions, gap):
+    """moves the labels (from low to high) apart, so that they don't overlap, and keeps them centred on the lines"""
+    groups = []  # of labels that touch: [first index, count, centre]
+    for i, p in enumerate(positions):
+        groups.append([i, 1, p])
+        while len(groups) > 1 and groups[-1][2] - groups[-2][2] < gap * (groups[-1][1] + groups[-2][1]) / 2:
+            b, a = groups.pop(), groups.pop()
+            count = a[1] + b[1]
+            groups.append([a[0], count, (a[2] * a[1] + b[2] * b[1]) / count])
+    return [g[2] + gap * (i - (g[1] - 1) / 2) for g in groups for i in range(g[1])]
 
-    add_colors_from_cmap(cmap1, 20, combined_colors)
-    add_colors_from_cmap(cmap2, 20, combined_colors)
 
-    color_index = 0
-    handles = []
-    timing_label_pairs = []
+def main(source, output):
+    releases = load(source)
+    series = read_series(releases)
+    versions = list(releases)
+    names = sorted(series, key=lambda ig: last(series[ig]))
+    colors = plt.get_cmap("tab10")
 
-    for guide in build_times_df.columns:
-        total_build_time = build_times_df[guide].sum(skipna=True)
-        timing_label_pairs.append((total_build_time, guide))
+    fig, ax = plt.subplots(figsize=(min(9 + 0.3 * len(versions), 30), 9), dpi=110)
+    ax.set_yscale("log")
+    for i, ig in enumerate(names):
+        ax.plot(range(len(versions)), [v if v else float("nan") for v in series[ig]], color=colors(i % 10),
+                marker=MARKERS[(i // 10) % len(MARKERS)], markersize=4, linewidth=1.3)
 
-    timing_label_pairs.sort(reverse=True, key=lambda x: x[0])
+    values = [v for s in series.values() for v in s if v]
+    ax.set_ylim(min(values) / 1.15, max(values) * 1.15)
+    ax.set_xlim(-0.5, len(versions) - 0.5)
+    ax.set_yticks([t for t in TICKS if min(values) / 1.15 <= t <= max(values) * 1.15])
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:g}"))
+    ax.yaxis.set_minor_locator(NullLocator())
+    ax.yaxis.set_minor_formatter(NullFormatter())
+    ax.set_xticks(range(len(versions)), versions, rotation=90, fontsize=8)
+    ax.grid(axis="y", color="#dddddd", linewidth=0.8)
+    ax.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
 
-    for total_build_time, guide in timing_label_pairs:
-        guide_times = build_times_df[guide]
-        handle, = plt.plot(guide_times.index, guide_times, marker='o', label=guide, color=combined_colors[color_index % len(combined_colors)])
-        handles.append(handle)
-        color_index += 1
+    # each line is labelled where it ends, in the order the lines are in, rather than in a legend
+    to_axes = ax.transScale + ax.transLimits
+    ends = [to_axes.transform((0, last(series[ig])))[1] for ig in names]
+    for i, (ig, y) in enumerate(zip(names, spread(ends, 0.026))):
+        x = max(k for k, v in enumerate(series[ig]) if v)
+        ax.annotate(ig, xy=(x, series[ig][x]), xycoords="data", xytext=(1.03, y), textcoords="axes fraction",
+                    va="center", fontsize=8, color=colors(i % 10), annotation_clip=False,
+                    arrowprops={"arrowstyle": "-", "color": colors(i % 10), "linewidth": 0.5, "alpha": 0.6})
 
-    plt.legend(handles=handles, bbox_to_anchor=(1.05, 1), loc='upper left')
-    plt.ylabel('Build Time (seconds)')
-    plt.xlabel('Version')
-    plt.title('Build Time for each Implementation Guide by Version')
-    plt.xticks(ticks=np.arange(len(sorted_versions)), labels=sorted_versions, rotation=90, fontsize=8)
+    approximate = [i for i, r in enumerate(releases.values()) if r["approximate"]]
+    note = "The last QA delta build for each release. A gap is a build that failed."
+    if approximate:
+        note += f" Times up to {versions[approximate[-1]]} are approximate."
+    ax.set_title("IG build time by IG Publisher release", loc="left", fontsize=13, pad=24)
+    ax.text(0, 1.012, note, transform=ax.transAxes, fontsize=9, color="#555555")
+    ax.set_ylabel("Build time (minutes, log scale)")
+    ax.set_xlabel("IG Publisher release")
+    # no date or version of matplotlib in the file, so that it only changes when the plot does
+    fig.savefig(output, bbox_inches="tight", metadata={"Software": None})
 
-    # Calculate dynamic width based on the number of versions
-    dynamic_width = calculate_dynamic_width(sorted_versions, base_width=8, additional_width_per_version=0.2, max_width=30)
-    plt.gcf().set_size_inches(dynamic_width, 5)
-    plt.tight_layout()
-
-    # Save the plot
-    plt.savefig(args.output)
-    plt.close()
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description='Visualize FHIR IG Publisher build times.')
-    parser.add_argument('--source', type=str, help='The path or URL to the JSON data source')
-    parser.add_argument('-o', '--output', type=str, help='Output filename with path', default='../data/publisher-build-time-trends/latest-version.png')
-
+    parser = argparse.ArgumentParser(description="Plots the IG build times of the IG Publisher releases.")
+    parser.add_argument("--source", required=True, help="build-times.json")
+    parser.add_argument("-o", "--output", required=True, help="the image to write")
     args = parser.parse_args()
-    args.source = args.source if args.source else 'https://raw.githubusercontent.com/HL7/fhir-ig-publisher/master/test-statistics.json'
-
-    try:
-        main(args.source)
-    except Exception as e:
-        print(f"Error: {str(e)}", file=sys.stderr)
+    main(args.source, args.output)
