@@ -1,4 +1,8 @@
-# This pipeline runs a python script to generate a plot of IG publisher performance, and commits it to GitHub
+# This pipeline keeps build-times.json and its plot, plot-ig-builder-auto.png: how long the IGs take to build with each
+# release of the IG publisher. It adds the times of new releases from the QA delta runs, and commits both to GitHub.
+#
+# It runs on every push to master, which includes the one that sets the next version after a release. Most of the time
+# there's no new release, and nothing changes.
 pr: none
 
 trigger:
@@ -12,33 +16,41 @@ jobs:
     pool:
       vmImage: "ubuntu-latest"
     steps:
-      # For creating the snapshot release with maven, we need to build a fake settings.xml for it to read from.
-      # This is done for the master branch merges only.
       - bash: |
           git config --global user.email $(GIT_USER_EMAIL)
           git config --global user.name $(GIT_USER_NAME)
         displayName: 'Set up git'
 
-      # Install pip packages
+      # The version is fixed so that the plot only changes when the times do
       - bash: |
-          pip3 install matplotlib
-          pip3 install Requests
-          pip3 install pandas
+          pip3 install matplotlib==3.11.2
         displayName: 'Set up python packages'
 
-      - task: PythonScript@0
-        inputs:
-          scriptSource: 'filePath'
-          scriptPath: .azure/plot-ig-builder-auto/plot-ig-builder-auto.py
-          arguments: --source ./test-statistics.json --output ./plot-ig-builder-auto.png
+      # The build is of a commit, not a branch, and master may have moved on since
+      - bash: |
+          set -e
+          git fetch origin master
+          git checkout -B master origin/master
+        displayName: 'Check out master'
+
+      # If this fails because GitHub does, the next push to master does it instead
+      - bash: |
+          python3 .azure/plot-ig-builder-auto/collect-build-times.py build-times.json
+        displayName: 'Add the build times of new releases'
+        env:
+          GITHUB_TOKEN: $(GIT_PAT)
 
       - bash: |
-          git fetch
-          git checkout master
-          git status
-          git add ./plot-ig-builder-auto.png
-          git commit . -m "Updating plot-ig-builder-auto.png ***NO_CI***"
-      
-          git push https://$(GIT_PAT)@github.com/HL7/fhir-ig-publisher.git
+          python3 .azure/plot-ig-builder-auto/plot-ig-builder-auto.py --source build-times.json --output plot-ig-builder-auto.png
+        displayName: 'Plot the build times'
 
-        displayName: 'Push updated plot to git.'
+      - bash: |
+          set -e
+          git add build-times.json plot-ig-builder-auto.png
+          if git diff --cached --quiet; then
+            echo "Nothing has changed"
+            exit 0
+          fi
+          git commit -m "Updating IG build times ***NO_CI***"
+          git push https://$(GIT_PAT)@github.com/HL7/fhir-ig-publisher.git master
+        displayName: 'Push the build times and plot to git'
