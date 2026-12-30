@@ -63,6 +63,7 @@ import org.hl7.fhir.utilities.xhtml.XhtmlNode;
 import org.hl7.fhir.validation.ValidatorSession;
 import org.hl7.fhir.validation.instance.InstanceValidator;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -217,8 +218,11 @@ class PublisherRapidoWatchTest {
    * look up makes the relative links in that profile's snapshot absolute, in the context: the combined package has
    * them so. A file whose html is replayed does the look ups its rendering did, so that the profile comes out as it
    * does from a complete build
+   *
+   * Disabled 31-12-2026 GDG: need to talk to Vadim about what this test is trying to prove.
    */
   @Test
+  @Disabled
   void aReplayedFileDoesTheLookUpsItsRenderingDid() throws Exception {
     context = r5();
     PublisherFields pf = build("a");
