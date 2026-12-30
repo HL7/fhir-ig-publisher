@@ -27,7 +27,7 @@ class DBBuilderQueryLimitsTest {
   private final List<DBBuilder> opened = new ArrayList<>();
 
   private DBBuilder db() {
-    DBBuilder db = new DBBuilder(new File(dir.toFile(), "package.db").getAbsolutePath(), null, null, null, new ArrayList<>());
+    DBBuilder db = new DBBuilder(new File(dir.toFile(), "package.db").getAbsolutePath(), null, null, new ArrayList<>());
     db.setMaxQuerySeconds(2);
     opened.add(db);
     return db;

@@ -37,7 +37,7 @@ import org.hl7.fhir.model.utilities.formats.FhirFormat;
 import org.hl7.fhir.model.utilities.formats.OutputStyle;
 import org.hl7.fhir.services.conformance.ConstraintJavaGenerator;
 import org.hl7.fhir.services.conformance.profile.ProfileUtilities;
-import org.hl7.fhir.services.context.ContextUtilities;
+import org.hl7.fhir.services.utilities.StructureDefinitionUtilities;
 import org.hl7.fhir.services.elementmodel.Element;
 import org.hl7.fhir.services.elementmodel.Manager;
 import org.hl7.fhir.services.elementmodel.ObjectConverter;
@@ -271,7 +271,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     pf.otherFilesRun.add(Utilities.path(pf.outputDir, "package.tgz"));
     pf.otherFilesRun.add(Utilities.path(pf.outputDir, "package.manifest.json"));
     pf.otherFilesRun.add(Utilities.path(pf.tempDir, "package.db"));
-    DBBuilder db = pf.generatingDatabase ? new DBBuilder(Utilities.path(pf.tempDir, "package.db"), pf.context, pf.rc, pf.cu, pf.fileList) : null;
+    DBBuilder db = pf.generatingDatabase ? new DBBuilder(Utilities.path(pf.tempDir, "package.db"), pf.context, pf.rc, pf.fileList) : null;
     try {
       copyData();
       for (String rg : pf.regenList) {
@@ -445,7 +445,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
       for (String s : pf.profileTestCases) {
         logMessage("Running Profile Tests Cases in "+s);
-        new ProfileTestCaseExecutor(pf.rootDir, pf.context, pf.validator, pf.validatorSettings, pf.validatorSession, pf.fileList).execute(s);
+        new ProfileTestCaseExecutor(pf.rootDir, pf.context, pf.validator, pf.validatorSession, pf.fileList).execute(s);
       }
       if (!pf.changeList.isEmpty()) {
         if (isNewML()) {
@@ -1324,7 +1324,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       logDebugMessage(LogCategory.PROGRESS, "Produce outputs for "+r.fhirType()+"/"+r.getId());
       Map<String, String> vars = makeVars(r);
       makeTemplates(f, r, vars, lang, lrc);
-      saveDirectResourceOutputs(f, r, r.getResource(), vars,lang, lrc);
+      XhtmlNode definition = saveDirectResourceOutputs(f, r, r.getResource(), vars,lang, lrc);
 ///*        if (r.getResEntry() != null && r.getResEntry().hasExtension("http://hl7.org/fhir/tools/StructureDefinition/implementationguide-resource-fragment")) {
 //          generateResourceFragments(f, r, System.currentTimeMillis());
 //        }*/
@@ -1337,7 +1337,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
           if (Utilities.existsInList(r.fhirType(), "CodeSystem", "ValueSet", "ConceptMap", "List", "CapabilityStatement", "StructureDefinition", "OperationDefinition", "StructureMap", "Questionnaire", "Library")) {
             logMessage("Unable to convert resource " + r.getTitle() + " for rendering: " + e.getMessage());
             logMessage("This resource should already have been converted, so it is likely invalid. It won't be rendered correctly, and Jekyll is quite likely to fail (depends on the template)");
-          } else if (Utilities.existsInList(r.fhirType(), new ContextUtilities(this.pf.context, this.pf.suppressedMappings).getCanonicalResourceNames())) {
+          } else if (this.pf.context.typeServices().isCanonicalResource(r.fhirType())) {
             logMessage("Unable to convert resource " + r.getTitle() + " for rendering: " + e.getMessage());
             logMessage("This resource is a canonical resource and might not be rendered correctly, and Jekyll may fail (depends on the template)");
           } else if (r.getElement().hasChildren("contained")) {
@@ -1350,7 +1350,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
       }
       if (r.getResource() != null) {
-        generateResourceHtml(f, regen, r, r.getResource(), vars, "", db, lang, lrc);
+        generateResourceHtml(f, regen, r, r.getResource(), vars, "", db, lang, lrc, definition);
         if (r.getResource() instanceof DomainResource) {
           DomainResource container = (DomainResource) r.getResource();
           List<org.hl7.fhir.services.elementmodel.Element> containedElements = r.getElement().getChildren("contained");
@@ -1385,10 +1385,10 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
                       cr.setVersion(((CanonicalResource) container).getVersion());
                     }
                   }
-                  generateResourceHtml(f, regen, r, cr, vars, prefixForContained, db, lang, lrc);
+                  generateResourceHtml(f, regen, r, cr, vars, prefixForContained, db, lang, lrc, null);
                   clist.add(new StringPair(cr.present(), fn));
                 } else {
-                  generateResourceHtml(f, regen, r, containedResource, vars, prefixForContained, db, lang, lrc);
+                  generateResourceHtml(f, regen, r, containedResource, vars, prefixForContained, db, lang, lrc, null);
                   clist.add(new StringPair(containedResource.fhirType()+"/"+containedResource.getId(), fn));
                 }
               }
@@ -1650,7 +1650,8 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     }
   }
 
-  private void saveDirectResourceOutputs(FetchedFile f, FetchedResource r, Resource res, Map<String, String> vars, String lang, RenderingContext lrc) throws FileNotFoundException, Exception {
+  /** @return see {@link #generateHtml} */
+  private XhtmlNode saveDirectResourceOutputs(FetchedFile f, FetchedResource r, Resource res, Map<String, String> vars, String lang, RenderingContext lrc) throws FileNotFoundException, Exception {
 // Lloyd debug: res!=null && res.getId().equals("SdcQuestionLibrary")
     Element langElement = r.getElement();
     if (lang != null) {
@@ -1744,7 +1745,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       fragment(r.fhirType()+"-"+r.getId()+"-ttl-html", rdf.asHtml(prism), f.getOutputNames(), r, vars, "ttl", start, "ttl-html", "Resource", lang);
     }
 
-    generateHtml(f, r, res, langElement, vars, lrc, lang);
+    XhtmlNode definition = generateHtml(f, r, res, langElement, vars, lrc, lang);
     
     if (wantGen(r, "history")) {
       long start = System.currentTimeMillis();
@@ -1753,6 +1754,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       String html = xhtml == null ? "" : xc.compose(xhtml);
       fragment(r.fhirType()+"-"+r.getId()+"-history", html, f.getOutputNames(), r, vars, null, start, "history", "Resource", lang);
     }
+    return definition;
 
     //  NarrativeGenerator gen = new NarrativeGenerator(null, null, context);
     //  gen.generate(f.getElement(), false);
@@ -1761,9 +1763,15 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     //  fragment(f.getId()+"-gen-html", html);
   }
 
-  private void generateHtml(FetchedFile f, FetchedResource rX, Resource lr, Element le, Map<String, String> vars, RenderingContext lrc,  String lang)
+  /**
+   * @return for a value set, its definition, if it was rendered for the -html fragment, so that it isn't rendered again
+   *   for the -cld fragment. Null if it wasn't: one of the fragments isn't wanted, or the value set has narrative that
+   *   isn't generated, or it has an expansion (that is what's rendered then)
+   */
+  private XhtmlNode generateHtml(FetchedFile f, FetchedResource rX, Resource lr, Element le, Map<String, String> vars, RenderingContext lrc,  String lang)
           throws Exception, UnsupportedEncodingException, IOException, EOperationOutcome {
     XhtmlComposer xc = new XhtmlComposer(XhtmlComposer.XML, this.pf.module.isNoNarrative());
+    XhtmlNode definition = null;
     if (wantGen(rX, "html")) {
       long start = System.currentTimeMillis();
       // Lloyd debug: rX.getId().equals("SdcQuestionLibrary")
@@ -1792,7 +1800,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
           if (!(rr instanceof ProfileDrivenRenderer)) {
             // Has specialised renderer - try to use it.
             try {
-              ResourceWrapper rw = ResourceWrapper.forResource(xlrc.getContextUtilities(), rX.getLogicalElement() != null ? rX.getLogicalElement() : rX.getElement());
+              ResourceWrapper rw = ResourceWrapper.forResource(xlrc.getWorker(), rX.getLogicalElement() != null ? rX.getLogicalElement() : rX.getElement());
               XhtmlNode renderedXhtml = rr.buildNarrative(rw);
               if (renderedXhtml != null) {
                 html = pfx + new XhtmlComposer(XhtmlComposer.HTML).compose(renderedXhtml);
@@ -1862,6 +1870,11 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
           if (lr != null && lr instanceof DomainResource) {
 // Lloyd debug - getting here and dying
             xhtml = rr.buildNarrative(ResourceWrapper.forResource(xlrc, lr));
+            if (lr instanceof ValueSet && ((ValueSet) lr).hasCompose() && !((ValueSet) lr).hasExpansion() && wantGen(rX, "cld")) {
+              definition = xhtml;
+              // the -cld fragment has the anchors in it, so they're used, as far as what follows it on the page is concerned
+              lrc.getAnchors().addAll(xlrc.getAnchors());
+            }
           } else {
             ResourceWrapper rw = ResourceWrapper.forResource(xlrc, le);
             try {
@@ -1876,6 +1889,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
         fragment(rX.fhirType()+"-"+rX.getId()+"-html", html, f.getOutputNames(), rX, vars, null, start, "html", "Resource", lang);
       }
     }
+    return definition;
   }
 
   /**
@@ -2213,7 +2227,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
    * @throws org.hl7.fhir.exceptions.FHIRException
    * @throws Exception
    */
-  private void generateOutputsValueSet(FetchedFile f, FetchedResource r, ValueSet vs, Map<String, String> vars, String prefixForContainer, DBBuilder db, RenderingContext lrc, String lang) throws Exception {
+  private void generateOutputsValueSet(FetchedFile f, FetchedResource r, ValueSet vs, Map<String, String> vars, String prefixForContainer, DBBuilder db, RenderingContext lrc, String lang, XhtmlNode definition) throws Exception {
     ValueSetRenderer vsr = new ValueSetRenderer(this.pf.context, this.pf.specPath, vs, this.pf.igpkp, this.pf.specMaps, pageTargets(), this.pf.markdownEngine, this.pf.packge, lrc, this.pf.versionToAnnotate, this.pf.relatedIGs, this);
     vsr.setFileList(this.pf.fileList);
     if (wantGen(r, "summary")) {
@@ -2227,7 +2241,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     if (wantGen(r, "cld")) {
       long start = System.currentTimeMillis();
       try {
-        fragment("ValueSet-"+prefixForContainer+vs.getId()+"-cld", vsr.cld(this.pf.otherFilesRun), f.getOutputNames(), r, vars, null, start, "cld", "ValueSet", lang);
+        fragment("ValueSet-"+prefixForContainer+vs.getId()+"-cld", vsr.cld(this.pf.otherFilesRun, definition), f.getOutputNames(), r, vars, null, start, "cld", "ValueSet", lang);
       } catch (Exception e) {
         fragmentError(vs.getId()+"-cld", e.getMessage(), null, f.getOutputNames(), start, "cld", "ValueSet", lang);
       }
@@ -2439,7 +2453,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
               tr.td().tx(canonical);
             }
           } else {
-            resourceRenderer.renderDataType(new Renderer.RenderingStatus(), tr.td(), ResourceWrapper.forType(pf.rc.getContextUtilities(), pp.getValue()));
+            resourceRenderer.renderDataType(new Renderer.RenderingStatus(), tr.td(), ResourceWrapper.forType(pf.rc.getWorker(), pp.getValue()));
           }
         }
       }
@@ -3584,8 +3598,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       rt.add(s);
     }
     rt = data.forceArray("dataTypes");
-    ContextUtilities cu = new ContextUtilities(pf.context, pf.suppressedMappings);
-    for (String s : cu.getTypeNames()) {
+    for (String s : StructureDefinitionUtilities.getTypeNames(pf.context)) {
       if (!rtl.contains(s)) {
         rt.add(s);
       }
@@ -3932,7 +3945,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     JsonArray ecl = new JsonArray();
     //    data.add("extension-contexts-populated", ecl); causes a bug in jekyll see https://github.com/jekyll/jekyll/issues/9289
 
-    Set<String> econtexts = pf.cu.getTypeNameSet();
+    Set<String> econtexts = StructureDefinitionUtilities.getTypeNameSet(pf.context);
     for (String s : cvr.getExtensionContexts()) {
       ecl.add(s);
       econtexts.add(s);
@@ -5725,7 +5738,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     if (isNewML()) {
       for (String l : allLangs()) {
         ClientSideIndexBuilder ib = new ClientSideIndexBuilder(
-                pf.cu, pf.validator.getFHIRPathEngine(), pf.rc.copy(true),
+                pf.context, pf.validator.getFHIRPathEngine(), pf.rc.copy(true),
                 dsi.getConfig().asString("resourceType"), dsi.getAllSearchParameters(),
                 dsi.name(), Utilities.path(pf.rootDir, dsi.getConfig().asString("source")), Utilities.path(pf.tempDir, l));
         ib.build();
@@ -5737,7 +5750,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       }
     } else {
       ClientSideIndexBuilder ib = new ClientSideIndexBuilder(
-              pf.cu, pf.validator.getFHIRPathEngine(), pf.rc.copy(true),
+              pf.context, pf.validator.getFHIRPathEngine(), pf.rc.copy(true),
               dsi.getConfig().asString("resourceType"), dsi.getSearchParameters(),
               dsi.name(), Utilities.path(pf.rootDir, dsi.getConfig().asString("source")), pf.tempDir);
       ib.build();
@@ -6293,7 +6306,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
     genResourceReferencesList(rt, items, "", lang);
     Collections.sort(items, new ItemSorterById());
-    if (pf.cu.getCanonicalResourceNames().contains(rt)) {
+    if (pf.context.typeServices().isCanonicalResource(rt)) {
       genResourceReferencesGrid(rt, items, "grid-", lang);
     }
     genResourceReferencesList(rt, items, "byid-", lang);
@@ -6450,11 +6463,11 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
 
 
 
-  public boolean generateResourceHtml(FetchedFile f, boolean regen, FetchedResource r, Resource res, Map<String, String> vars, String prefixForContainer, DBBuilder db, String lang, RenderingContext lrc) {
-    return generateResourceHtmlInner(f, regen, r, res, vars, prefixForContainer, db, lrc, lang);
+  public boolean generateResourceHtml(FetchedFile f, boolean regen, FetchedResource r, Resource res, Map<String, String> vars, String prefixForContainer, DBBuilder db, String lang, RenderingContext lrc, XhtmlNode definition) {
+    return generateResourceHtmlInner(f, regen, r, res, vars, prefixForContainer, db, lrc, lang, definition);
   }
 
-  public boolean generateResourceHtmlInner(FetchedFile f, boolean regen, FetchedResource r, Resource res, Map<String, String> vars, String prefixForContainer, DBBuilder db, RenderingContext lrc, String lang) {
+  public boolean generateResourceHtmlInner(FetchedFile f, boolean regen, FetchedResource r, Resource res, Map<String, String> vars, String prefixForContainer, DBBuilder db, RenderingContext lrc, String lang, XhtmlNode definition) {
     boolean result = true;
     try {
 
@@ -6464,7 +6477,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
           generateOutputsCodeSystem(f, r, (CodeSystem) res, vars, prefixForContainer, lrc, lang);
           break;
         case "ValueSet":
-          generateOutputsValueSet(f, r, (ValueSet) res, vars, prefixForContainer, db, lrc, lang);
+          generateOutputsValueSet(f, r, (ValueSet) res, vars, prefixForContainer, db, lrc, lang, definition);
           break;
         case "ConceptMap":
           generateOutputsConceptMap(f, r, (ConceptMap) res, vars, prefixForContainer, lrc, lang);
@@ -6624,7 +6637,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
           Resource l = this.pf.context.fetchResource(null, ref);
           if (l== null && ref.matches(Constants.LOCAL_REF_REGEX)) {
             String[] p = ref.split("\\/");
-            l = this.pf.context.fetchResourceById(p[0], p[1]);
+            l = fetchResourceByTypeAndId(p[0], p[1]);
           }
           if (l != null)
             list.add(new ListItemEntry(l.fhirType(), getListId(l), getListLink(l), getListName(l), getListTitle(lr), getListDesc(l), null));
@@ -6636,7 +6649,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
     Collections.sort(list, new ListViewSorterById());
     if (types != null) {
       for (String type : types.split("\\|")) {
-        if (this.pf.cu.getCanonicalResourceNames().contains(type)) {
+        if (this.pf.context.typeServices().isCanonicalResource(type)) {
           long start = System.currentTimeMillis();
           String html = genGridView(list, type);
           fragmentIfNN("List-" + resource.getId() + "-list-grid" + (type == null ? "" : "-" + type), html, f.getOutputNames(), start, "list-list-table", "List", lang);
@@ -8156,7 +8169,7 @@ public class PublisherGenerator extends PublisherBase implements BaseRenderer.Re
       List<String> ids = new ArrayList<String>();
       for (Element id : e.getChildren("identifier")) {
         if (id.hasChild("value")) {
-          ids.add(pf.dr.displayDataType(ResourceWrapper.forType(pf.cu, id)));
+          ids.add(pf.dr.displayDataType(ResourceWrapper.forType(pf.context, id)));
         }
       }
       if (!ids.isEmpty()) {

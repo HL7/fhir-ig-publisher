@@ -36,15 +36,17 @@ import org.hl7.fhir.r4.formats.FormatUtilities;
 import org.hl7.fhir.r5.utils.structuremap.StructureMapUtilities;
 import org.hl7.fhir.services.conformance.R5ExtensionsLoader;
 import org.hl7.fhir.services.conformance.profile.ProfileUtilities;
-import org.hl7.fhir.services.context.ContextUtilities;
+import org.hl7.fhir.services.conformance.profile.SnapshotGenerator;
+import org.hl7.fhir.services.utilities.StructureDefinitionUtilities;
 import org.hl7.fhir.services.context.IContextResourceLoaderN;
 import org.hl7.fhir.services.fhirpath.TypeDetails;
 import org.hl7.fhir.services.fml.StructureMapTools;
 import org.hl7.fhir.services.utilities.MappingSheetParser;
 import org.hl7.fhir.services.utilities.NPMPackageGenerator;
-import org.hl7.fhir.services.validation.ValidatorSession;
+import org.hl7.fhir.validation.ValidatorSession;
 import org.hl7.fhir.services.xver.XVerExtensionManagerFactory;
 import org.hl7.fhir.standalone.context.SimpleWorkerContext;
+import org.hl7.fhir.standalone.terminology.utilities.TerminologyCache;
 import org.hl7.fhir.services.elementmodel.*;
 import org.hl7.fhir.services.elementmodel.Element;
 import org.hl7.fhir.model.extensions.ExtensionDefinitions;
@@ -430,6 +432,7 @@ public class PublisherIGLoader extends PublisherBase {
     pf.specPath = pathForVersion();
     pf.qaDir = null;
     pf.vsCache = Utilities.path(pf.repoRoot, "txCache");
+    TerminologyCache.setMaxCacheSize(TerminologyCache.DEFAULT_MAX_CACHE_SIZE); // it's static: another IG may have changed it
     pf.templateProvider.clear();
 
     String expParams = null;
@@ -490,6 +493,13 @@ public class PublisherIGLoader extends PublisherBase {
           if (!pf.resourceFactoryDirs.contains(dir)) {
             pf.resourceFactoryDirs.add(dir);
           }
+          break;
+        case "tx-cache-max-size":
+          int txCacheSize = Utilities.parseInt(p.getValue(), -1);
+          if (txCacheSize < 1) {
+            throw new FHIRException("Unknown value for 'tx-cache-max-size' of '"+p.getValue()+"': it must be a number of megabytes, 1 or more");
+          }
+          TerminologyCache.setMaxCacheSize(txCacheSize * 1024L * 1024L);
           break;
         case "tx-unload-early":
           pf.txUnloadEarly = "true".equals(p.getValue());
@@ -622,6 +632,9 @@ public class PublisherIGLoader extends PublisherBase {
           if (p.getValue().equals("true")) {
             pf.contacts = pf.sourceIg.getContactList();
           }
+          break;
+        case "apply-date":
+          pf.applyDate = "true".equals(p.getValue());
           break;
         case "apply-context":
           if (p.getValue().equals("true")) {
@@ -1311,6 +1324,7 @@ public class PublisherIGLoader extends PublisherBase {
             pf.trackedFragments, pf.fileList, pf.module,
             settings.getMode() == PublisherUtils.IGBuildMode.AUTOBUILD || settings.getMode() == PublisherUtils.IGBuildMode.WEBSERVER, settings.isTrackFragments() ? pf.fragmentUses : null,
             pf.relatedIGs, noCIBuildIssues, allLangs(), pf.rendererFactory);
+    pf.inspector.setThreads(settings.getThreads());
     pf.inspector.getManual().add("full-ig.zip");
     if (pf.historyPage != null) {
       pf.inspector.getManual().add(pf.historyPage);
@@ -1396,10 +1410,9 @@ public class PublisherIGLoader extends PublisherBase {
     //    smm.setBase2("http://build.fhir.org/ig/HL7/fhir-extensions");
     //    specMaps.add(smm);
     //    System.out.println(" - " + r5e.getCount() + " resources (" + tt.milestone() + ")");
-    generateLoadedSnapshots();
+    checkLoadedSnapshots();
 
     // set up validator;
-    pf.validatorSession = new ValidatorSession();
     IGPublisherHostServices hs = new IGPublisherHostServices(pf.igpkp, pf.fileList, pf.context, new DateTimeType(pf.getExecTime()), new DateType(pf.getExecTime()), new StringType(pf.igpkp.specPath()));
     hs.registerFunction(new GlobalObject.GlobalObjectRandomFunction());
     hs.registerFunction(new BaseTableWrapper.TableColumnFunction());
@@ -1411,8 +1424,12 @@ public class PublisherIGLoader extends PublisherBase {
     hs.registerFunction(new TerminologyFunctions.TranslateFunction());
 
     pf.validatorSettings = new ValidatorSettings();
+    pf.validatorSession = new ValidatorSession(pf.validatorSettings);
     pf.validator = new InstanceValidator(pf.context, hs, pf.context.getXVer()); // todo: host services for reference resolution....
     pf.validatorSettings.setAllowXsiLocation(true);
+    // every resource that depends on a deprecated (etc) definition is told so, not just the first one to be validated:
+    // what's said about a resource doesn't depend on the order (or, with -threads, the timing) of the validation
+    pf.validatorSettings.setStatusWarningsOncePerSession(false);
     pf.validatorSettings.setNoBindingMsgSuppressed(true);
     pf.validatorSettings.setNoExtensibleWarnings(!allowExtensibleWarnings);
     pf.validatorSettings.setHintAboutNonMustSupport(pf.hintAboutNonMustSupport);
@@ -1426,7 +1443,6 @@ public class PublisherIGLoader extends PublisherBase {
     // connectathon. This will be revisited once the connectathon is over
     pf.validatorSettings.setSignaturesIgnorePatientComments(true);
     pf.validatorSettings.setDisplayWarningMode(pf.displayWarnings);
-    pf.cu = new ContextUtilities(pf.context, pf.suppressedMappings);
 
     pf.pvalidator = new ProfileValidator(pf.context, pf.context.getXVer());
     pf.csvalidator = new CodeSystemValidator(pf.context, pf.context.getXVer());
@@ -1873,12 +1889,13 @@ public class PublisherIGLoader extends PublisherBase {
     sp = new SimpleWorkerContext.SimpleWorkerContextBuilder(ModelContext.fullCoreContext()).withAllowLoadingDuplicates(true).withTerminologyCachePath(pf.vsCache).fromPackage(pi, loader, false); // allowDuplicates because of problem in R4 package
     sp.loadBinariesFromFolder(pi);
     sp.setForPublication(true);
-    sp.setSuppressedMappings(pf.suppressedMappings);
+    // what the context uses to fill out the snapshots of the definitions it loads. Replaced when the pages are known (see load())
+    sp.setSnapshotGenerator(new SnapshotGenerator(pf.suppressedMappings, null, null));
     sp.setUcumService(loadUcumService());
     if (!pf.version.equals(Constants.VERSION)) {
       // If it wasn't a 4.0 source, we need to set the ids because they might not have been set in the source
       ProfileUtilities utils = new ProfileUtilities(pf.context, new ArrayList<ValidationMessage>(), pf.igpkp);
-      for (StructureDefinition sd : new ContextUtilities(sp, pf.suppressedMappings).allStructures()) {
+      for (StructureDefinition sd : StructureDefinitionUtilities.allStructures(sp)) {
         utils.setIds(sd, true);
       }
     }
@@ -2599,10 +2616,16 @@ public class PublisherIGLoader extends PublisherBase {
   }
 
 
-  private void generateLoadedSnapshots() {
-    for (StructureDefinition sd : new ContextUtilities(pf.context, pf.suppressedMappings).allStructures()) {
+  /**
+   * This used to generate a snapshot for each loaded profile that didn't have one. For now, it only reports them in
+   * the QA, so that we can find out whether there are any, and so whether anything needs to be done here at all
+   */
+  private void checkLoadedSnapshots() {
+    for (StructureDefinition sd : StructureDefinitionUtilities.allStructures(pf.context)) {
       if (!sd.hasSnapshot() && sd.hasBaseDefinition()) {
-        generateSnapshot(sd);
+        String pkg = sd.getSourcePackage() == null ? "" : " from package "+sd.getSourcePackage().getVID();
+        pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.INFORMATIONAL, sd.getVersionedUrl(),
+                "The profile "+sd.getVersionedUrl()+pkg+" has no snapshot after the packages were loaded (base = "+sd.getBaseDefinition()+")", ValidationMessage.IssueSeverity.WARNING));
       }
     }
   }
@@ -2839,10 +2862,12 @@ public class PublisherIGLoader extends PublisherBase {
     loadTranslationSupplements(igf);
 
     checkCustomResourceExamples();
+    // now that the pages are known, the snapshots the context generates can link to them
+    List<ProfileUtilities.TargetPageSet> targetPageSets = new ArrayList<>();
     for (SpecMapManager map : this.pf.specMaps) {
-      pf.context.getCutils().getTargetPageSets().add(map.asTargetPageSet());
+      targetPageSets.add(map.asTargetPageSet());
     }
-    pf.context.getCutils().setLocalFileNames(pageTargets());
+    pf.context.setSnapshotGenerator(new SnapshotGenerator(pf.suppressedMappings, pageTargets(), targetPageSets));
 
     loadConformance1(true);
     for (String s : pf.resourceFactoryDirs) {
@@ -4487,7 +4512,8 @@ public class PublisherIGLoader extends PublisherBase {
       } else if (Utilities.existsInList(rtype, "po", "xliff", "json")) {
         System.out.println("Ignoring file "+f.getAbsolutePath()+" - unknown format '"+ext+"'. Allowed = po, xliff, json");
       } else {
-        CanonicalResource cr = (CanonicalResource) this.pf.context.fetchResourceById(rtype, id);
+        Resource known = fetchResourceByTypeAndId(rtype, id);
+        CanonicalResource cr = known instanceof CanonicalResource ? (CanonicalResource) known : null;
         if (cr == null) {
           System.out.println("Ignoring file "+f.getAbsolutePath()+" - the resource "+rtype+"/"+id+" is not known");
         } else {
@@ -5465,7 +5491,10 @@ public class PublisherIGLoader extends PublisherBase {
         }
 
 
-        if (!bc.hasDate()) {
+        // the date is the date of the build if apply-date is true, or if apply-version is true and apply-date isn't false
+        // (the date has to change when the version does), and always when the resource has no date
+        boolean applyDate = this.pf.applyDate != null ? this.pf.applyDate : this.pf.businessVersion != null;
+        if (applyDate || !bc.hasDate()) {
           altered = true;
           b.append("date");
           bc.setDateElement(new DateTimeType(this.pf.getExecTime()));
@@ -5539,7 +5568,14 @@ public class PublisherIGLoader extends PublisherBase {
             markAsAdditionalResource(bc, r.getElement());
             this.pf.context.dropResource(sdTemp);
           }
-          this.pf.context.cacheResourceFromPackage(bc, this.pf.packageInfo);
+          if (bc instanceof ImplementationGuide) {
+            // The context gets a copy of the IG resource, as it is now. The publisher goes on changing its own right through
+            // the build (the pages and extensions that generation adds), and sealing the context freezes what the context
+            // holds. Nothing looks those later changes up through the context, and they aren't validated
+            this.pf.context.cacheResourceFromPackage(bc.copy(Base.COPY_DATA), this.pf.packageInfo);
+          } else {
+            this.pf.context.cacheResourceFromPackage(bc, this.pf.packageInfo);
+          }
         } catch (Exception e) {
           throw new Exception("Exception loading "+bc.getUrl()+": "+e.getMessage(), e);
         }

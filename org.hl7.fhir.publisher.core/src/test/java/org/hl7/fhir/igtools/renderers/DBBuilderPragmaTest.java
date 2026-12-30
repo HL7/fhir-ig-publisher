@@ -86,7 +86,7 @@ class DBBuilderPragmaTest {
   @Test
   void packageDbIsBuiltWithTheseSettings(@TempDir Path dir) throws SQLException {
     Path db = dir.resolve("package.db");
-    DBBuilder builder = new DBBuilder(db.toString(), null, null, null, null);
+    DBBuilder builder = new DBBuilder(db.toString(), null, null, null);
     builder.metadata("name", "value");
     try (Statement st = builder.getConnection().createStatement()) {
       try (ResultSet rs = st.executeQuery("PRAGMA journal_mode")) {

@@ -208,7 +208,7 @@ public class MultiMapBuilder extends DataRenderer {
       }
       CanonicalType ct = trip.getGrp().getSourceElement();
       Coding code = new Coding().setSystem(ct.baseUrl()).setVersion(ct.version()).setCode(trip.getSrc().getCode());
-      renderDataType(status, x, ResourceWrapper.forType(context.getContextUtilities(), code));
+      renderDataType(status, x, ResourceWrapper.forType(context.getWorker(), code));
       if (ccm.hasComment()) {
         x.title(ccm.getComment());
       }

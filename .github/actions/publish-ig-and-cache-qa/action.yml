@@ -92,7 +92,13 @@ runs:
       # Don't add -force-language until the latest release is later than 3.0.11: up to then the publisher crashes on it
       run: |
         set -o pipefail
-        java -Xmx${{ inputs.memory }} -jar ig-publisher.jar -ig ${{ env.TARGET_DIRECTORY }} -trust-template all 2>&1 | tee ${{ github.workspace }}/publisher.log
+        STATUS=0
+        SECONDS=0
+        java -Xmx${{ inputs.memory }} -jar ig-publisher.jar -ig ${{ env.TARGET_DIRECTORY }} -trust-template all 2>&1 | tee ${{ github.workspace }}/publisher.log || STATUS=$?
+        # whether it built and how long it took, for the summary of the builds (see upload-all-igs-artifact)
+        if [ $STATUS -eq 0 ]; then RESULT=built; else RESULT=failed; fi
+        echo "$RESULT $SECONDS" > "${{ github.workspace }}/build.${{ inputs.ref }}.txt"
+        exit $STATUS
       shell: bash
       continue-on-error: true
     - name: Generate QA from the failure
@@ -139,4 +145,7 @@ runs:
       uses: actions/cache@v4
       with:
         key: ${{ env.REPO_KEY }}-${{ inputs.ref }}-${{github.run_id}}
-        path: ${{ github.workspace }}/qa.compare.${{ inputs.ref }}.txt
+        # diff-cached-qa has to have the same paths, in the same order, or it doesn't find the cache
+        path: |
+          ${{ github.workspace }}/qa.compare.${{ inputs.ref }}.txt
+          ${{ github.workspace }}/build.${{ inputs.ref }}.txt

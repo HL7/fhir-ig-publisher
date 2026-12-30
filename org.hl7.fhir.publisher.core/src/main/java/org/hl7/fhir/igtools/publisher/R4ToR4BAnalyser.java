@@ -34,7 +34,7 @@ import org.hl7.fhir.r4b.model.StringType;
 import org.hl7.fhir.r4b.utils.DataTypeVisitor;
 import org.hl7.fhir.r4b.utils.DataTypeVisitor.IDatatypeVisitor;
 import org.hl7.fhir.services.conformance.profile.ProfileUtilities;
-import org.hl7.fhir.services.context.ContextUtilities;
+import org.hl7.fhir.services.utilities.StructureDefinitionUtilities;
 import org.hl7.fhir.services.context.IContextResourceLoaderN;
 import org.hl7.fhir.services.context.IWorkerContext;
 import org.hl7.fhir.standalone.context.SimpleWorkerContext;
@@ -747,9 +747,11 @@ public class R4ToR4BAnalyser {
     IContextResourceLoaderN loader = new PublisherLoader(pi, spm, specPath, null, false, ModelContext.fullCoreContext()).makeLoader();
     sp = new SimpleWorkerContext.SimpleWorkerContextBuilder(ModelContext.fullCoreContext()).fromPackage(pi, loader, true);
     ProfileUtilities utils = new ProfileUtilities(context, new ArrayList<ValidationMessage>(), null);
-    for (StructureDefinition sd : new ContextUtilities(sp).allStructures()) {
+    for (StructureDefinition sd : StructureDefinitionUtilities.allStructures(sp)) {
       utils.setIds(sd, true);
     }
+    // nothing more is loaded into this context, so it's sealed: what it holds is frozen, and anything that tries to change it finds out
+    sp.seal();
     setContext(sp);
     System.out.println("Processing");
     for (PackageResourceInformation pri : npm.listIndexedResources("StructureDefinition")) {

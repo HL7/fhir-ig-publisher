@@ -16,7 +16,6 @@ import org.hl7.fhir.igtools.renderers.ValidationPresenter;
 import org.hl7.fhir.igtools.templates.Template;
 import org.hl7.fhir.igtools.templates.TemplateManager;
 import org.hl7.fhir.igtools.web.PublisherConsoleLogger;
-import org.hl7.fhir.services.context.ContextUtilities;
 import org.hl7.fhir.standalone.context.SimpleWorkerContext;
 import org.hl7.fhir.services.elementmodel.LanguageUtils;
 import org.hl7.fhir.model.extensions.ExtensionUtilities;
@@ -32,7 +31,7 @@ import org.hl7.fhir.model.tools.ExtensionConstants;
 import org.hl7.fhir.services.utilities.NPMPackageGenerator;
 import org.hl7.fhir.services.client.FHIRToolingClient;
 import org.hl7.fhir.services.utilities.CSVWriter;
-import org.hl7.fhir.services.validation.ValidatorSession;
+import org.hl7.fhir.validation.ValidatorSession;
 import org.hl7.fhir.services.xver.XVerExtensionManager;
 import org.hl7.fhir.utilities.*;
 import org.hl7.fhir.utilities.i18n.subtag.LanguageSubtagRegistry;
@@ -141,9 +140,10 @@ public class PublisherFields {
     Set<String> regenList = new HashSet<String>();
     StringBuilder filelog;
     Set<String> allOutputs = new HashSet<>();
-    Set<FetchedResource> examples = new HashSet<FetchedResource>();
-    Set<FetchedResource> testplans = new HashSet<FetchedResource>();
-    Set<FetchedResource> testscripts = new HashSet<FetchedResource>();
+    // in the order they're found (a FetchedResource has no hash of its own, so a HashSet's order changes from build to build)
+    Set<FetchedResource> examples = new LinkedHashSet<FetchedResource>();
+    Set<FetchedResource> testplans = new LinkedHashSet<FetchedResource>();
+    Set<FetchedResource> testscripts = new LinkedHashSet<FetchedResource>();
     Set<String> profileTestCases = new HashSet<String>();
     HashMap<String, FetchedResource> resources = new HashMap<String, FetchedResource>();
     HashMap<String, ImplementationGuide.ImplementationGuideDefinitionPageComponent> igPages = new HashMap<String, ImplementationGuide.ImplementationGuideDefinitionPageComponent>();
@@ -174,6 +174,8 @@ public class PublisherFields {
     Enumeration<ImplementationGuide.SPDXLicense> licenseInfo;
     StringType publisher;
     String businessVersion;
+    /** apply-date: null when the IG doesn't say, in which case the date follows apply-version */
+    Boolean applyDate;
     String wgm;
     List<ContactDetail> defaultContacts;
     List<UsageContext> defaultContexts;
@@ -338,7 +340,6 @@ public class PublisherFields {
     LanguageUtils langUtils;
 
 
-    ContextUtilities cu;
 
     boolean logLoading;
 

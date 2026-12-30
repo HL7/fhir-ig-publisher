@@ -1,5 +1,6 @@
 package org.hl7.fhir.igtools.renderers;
 
+import org.hl7.fhir.services.utilities.StructureDefinitionUtilities;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -858,7 +859,7 @@ public class CrossViewRenderer extends Renderer {
       }
 
       if (Utilities.existsInList(type, worker.getResourceNames())) {
-        if (!context.getContextUtilities().isDomainResource(type)) {
+        if (!StructureDefinitionUtilities.isDomainResource(context.getWorker(), type)) {
           tbl.tr().td().colspan(width).b().tx("Resources of type " + type + " do not have extensions at the root element, but extensions MAY be present on the elements in the resource.");
         } else {
           tbl.tr().td().colspan(width).b().tx("Extensions defined for many resources including the " + type + " resource");
@@ -913,7 +914,7 @@ public class CrossViewRenderer extends Renderer {
           if ("Base".equals(bt)) {
             // do nothing
           } else {
-            if (context.getContextUtilities().isPrimitiveType(bt)) {
+            if (context.getWorker().isPrimitiveType(bt)) {
               p = "extensions-datatypes.html#" + bt;
             } else {
               switch (bt) {

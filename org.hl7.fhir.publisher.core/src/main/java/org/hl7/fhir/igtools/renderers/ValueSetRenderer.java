@@ -81,13 +81,22 @@ public class ValueSetRenderer extends CanonicalRenderer {
     }
   }
 
-  public String cld(Set<String> outputTracker) throws EOperationOutcome, FHIRException, IOException, org.hl7.fhir.exceptions.FHIRException  {
+  /**
+   * The definition of the value set
+   *
+   * @param rendered the definition as it has already been rendered in this language, for the -html fragment, or null if
+   *   it hasn't been, and is rendered here. For a big value set it's a lot of work to do again: all the codes are looked up
+   */
+  public String cld(Set<String> outputTracker, XhtmlNode rendered) throws EOperationOutcome, FHIRException, IOException, org.hl7.fhir.exceptions.FHIRException  {
     if (vs.hasText() && !vs.getText().hasUserData(UserDataNames.renderer_is_generated) && vs.getText().hasDiv()) {
       for (XhtmlNode n : vs.getText().getDiv().getChildNodes()) {
         if ("div".equals(n.getName()) && "cld".equals(n.getAttribute("id"))) {
           return "<h3>Definition</h3>\r\n" + new XhtmlComposer(XhtmlComposer.HTML).compose(n);
         }
       }
+    }
+    if (rendered != null) {
+      return "<h3>"+gen.formatPhrase(RenderingContext.VSR_LOGICAL)+"</h3>\r\n" + new XhtmlComposer(XhtmlComposer.HTML).compose(rendered);
     }
     ValueSet vsc = vs.copy(Base.COPY_DATA);
     vsc.setText(null);

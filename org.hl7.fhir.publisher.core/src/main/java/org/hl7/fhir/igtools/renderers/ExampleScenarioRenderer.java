@@ -61,11 +61,11 @@ public class ExampleScenarioRenderer extends CanonicalRenderer {
   public String render(ExampleScenarioRendererMode mode) throws IOException, FHIRFormatError, DefinitionException, FHIRException, EOperationOutcome {
     org.hl7.fhir.services.renderers.ExampleScenarioRenderer sr = new org.hl7.fhir.services.renderers.ExampleScenarioRenderer(gen);
     gen.setScenarioMode(mode);
-    return new XhtmlComposer(XhtmlComposer.HTML).compose(sr.buildNarrative(ResourceWrapper.forResource(gen.getContextUtilities(), scen)));
+    return new XhtmlComposer(XhtmlComposer.HTML).compose(sr.buildNarrative(ResourceWrapper.forResource(gen.getWorker(), scen)));
   }
 
   public String renderDiagram() throws IOException, FHIRFormatError, DefinitionException, FHIRException, EOperationOutcome {
     org.hl7.fhir.services.renderers.ExampleScenarioRenderer sr = new org.hl7.fhir.services.renderers.ExampleScenarioRenderer(gen);
-    return sr.renderDiagram(new RenderingStatus(), ResourceWrapper.forResource(gen.getContextUtilities(), scen), scen);
+    return sr.renderDiagram(new RenderingStatus(), ResourceWrapper.forResource(gen.getWorker(), scen), scen);
   }
 }

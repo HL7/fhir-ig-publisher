@@ -1,5 +1,6 @@
 package org.hl7.fhir.igtools.publisher;
 
+import org.hl7.fhir.services.context.IWorkerContext;
 import java.io.ByteArrayOutputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -13,7 +14,6 @@ import org.apache.tools.ant.filters.StringInputStream;
 import org.hl7.fhir.model.Base;
 import org.hl7.fhir.model.utilities.formats.FhirFormat;
 import org.hl7.fhir.model.utilities.formats.OutputStyle;
-import org.hl7.fhir.services.context.ContextUtilities;
 import org.hl7.fhir.services.elementmodel.Element;
 import org.hl7.fhir.services.elementmodel.Manager;
 import org.hl7.fhir.model.utilities.formats.IParser;
@@ -63,7 +63,7 @@ public class ClientSideIndexBuilder {
   private final String name;
   private final RenderingContext rc;
   private final String resourceType;
-  private final ContextUtilities cu;
+  private final IWorkerContext worker;
   @Getter private final Set<String> urls = new HashSet<>();
 
   // Column metadata
@@ -75,11 +75,11 @@ public class ClientSideIndexBuilder {
   private Map<String, Set<String>> uniqueValues = new LinkedHashMap<>();
   private StringBuilder dataset = new StringBuilder();
 
-  public ClientSideIndexBuilder(ContextUtilities cu, FHIRPathEngine fhirPath, RenderingContext rc,
+  public ClientSideIndexBuilder(IWorkerContext worker, FHIRPathEngine fhirPath, RenderingContext rc,
                                 String resourceType, List<SearchParameter> searchParameters,
                                 String name, String resourceFolder, String outputFolder) {
     this.fhirPath = fhirPath;
-    this.cu = cu;
+    this.worker = worker;
     this.rc = rc;
     this.name = name;
     this.resourceFolder = resourceFolder;
@@ -151,7 +151,7 @@ public class ClientSideIndexBuilder {
 
   private void addResourceToDataset(Element resource) throws IOException {
     ByteArrayOutputStream bs = new ByteArrayOutputStream();
-    Manager.compose(cu.getWorker(), resource, bs, FhirFormat.JSON, OutputStyle.NORMAL, null);
+    Manager.compose(worker, resource, bs, FhirFormat.JSON, OutputStyle.NORMAL, null);
     String json = new String(bs.toByteArray());
     if (dataset.length() > 2) {
       dataset.append(",");
@@ -162,7 +162,7 @@ public class ClientSideIndexBuilder {
   }
 
   private void generateNarrative(Element resource) throws EOperationOutcome, IOException {
-    ResourceWrapper rw = ResourceWrapper.forResource(cu, resource);
+    ResourceWrapper rw = ResourceWrapper.forResource(worker, resource);
     ResourceRenderer rr = new RendererFactory().factory(rw, rc);
     rr.renderResource(rw);
   }

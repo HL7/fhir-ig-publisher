@@ -120,7 +120,7 @@ public class CodeSystemRenderer extends CanonicalRenderer {
 
     csc.setId(cs.getId()); // because that's not copied
     csc.setText(null);
-    gen.getRendererFactory().factory(csc, gen.withCSProperties(properties)).renderResource(ResourceWrapper.forResource(gen.getContextUtilities(), csc));
+    gen.getRendererFactory().factory(csc, gen.withCSProperties(properties)).renderResource(ResourceWrapper.forResource(gen.getWorker(), csc));
 
     return new XhtmlComposer(XhtmlComposer.HTML).compose(csc.getText().getDiv());
     //    }

@@ -60,7 +60,7 @@ public class QuestionnaireRenderer extends CanonicalRenderer {
   public String render(QuestionnaireRendererMode mode) throws IOException, FHIRFormatError, DefinitionException, FHIRException, EOperationOutcome {
     org.hl7.fhir.services.renderers.QuestionnaireRenderer qr = new org.hl7.fhir.services.renderers.QuestionnaireRenderer(gen);
     gen.setQuestionnaireMode(mode);
-    return new XhtmlComposer(XhtmlComposer.HTML).compose(qr.buildNarrative(ResourceWrapper.forResource(gen.getContextUtilities(), q)));
+    return new XhtmlComposer(XhtmlComposer.HTML).compose(qr.buildNarrative(ResourceWrapper.forResource(gen.getWorker(), q)));
   }
 
 }

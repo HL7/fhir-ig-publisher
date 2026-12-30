@@ -546,6 +546,25 @@ public class PublisherBase implements ILoggingService {
     return null;
   }
 
+  /**
+   * A conformance resource that the context knows, by its type and id: one of this IG's own (they're found first), or
+   * failing that one from another specification. The context finds those by url, and by id only within a type it
+   * manages, so a resource of another type, or a profile that's not in the FHIR namespace, is only found if it's this IG's
+   *
+   * @return the resource, or null if it's not known
+   */
+  protected Resource fetchResourceByTypeAndId(String type, String id) {
+    FetchedResource own = fetchByResource(type, id);
+    if (own != null && own.getResource() != null) {
+      return own.getResource();
+    }
+    try {
+      return pf.context.fetchResourceWithException(type, id, VersionResolutionRules.defaultRule());
+    } catch (FHIRException e) {
+      return null; // not a type the context can look up
+    }
+  }
+
   protected String tail(String url) {
     return url.substring(url.lastIndexOf("/")+1);
   }
@@ -1331,7 +1350,7 @@ public class PublisherBase implements ILoggingService {
           d = c.getChildValue("definition");
         }
         CanonicalResource canonical = null;
-        if (pf.cu.isCanonicalResource(c.fhirType())) {
+        if (pf.context.typeServices().isCanonicalResource(c.fhirType())) {
           try {
             canonical = (CanonicalResource)convertFromElement(c);
           } catch (Exception ex) {

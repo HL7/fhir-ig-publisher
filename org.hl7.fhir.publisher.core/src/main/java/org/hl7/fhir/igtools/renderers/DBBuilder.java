@@ -18,7 +18,6 @@ import org.hl7.fhir.exceptions.FHIRException;
 import org.hl7.fhir.igtools.publisher.FetchedFile;
 import org.hl7.fhir.igtools.publisher.FetchedResource;
 import org.hl7.fhir.model.core.formats.JsonParser;
-import org.hl7.fhir.services.context.ContextUtilities;
 import org.hl7.fhir.services.context.IWorkerContext;
 import org.hl7.fhir.model.extensions.ExtensionUtilities;
 import org.hl7.fhir.model.core.*;
@@ -253,7 +252,6 @@ public class DBBuilder {
 
   private IWorkerContext context;
   private RenderingContext rc;
-  private ContextUtilities cu;
   private Connection con;
   private Set<String> errors = new HashSet<>();
   private MarkDownProcessor md = new MarkDownProcessor(Dialect.COMMON_MARK);
@@ -294,10 +292,9 @@ public class DBBuilder {
     cumulativeTime = cumulativeTime + (System.currentTimeMillis() - start);
   }
   
-  public DBBuilder(String path, IWorkerContext context, RenderingContext rc, ContextUtilities cu, List<FetchedFile> files) {
+  public DBBuilder(String path, IWorkerContext context, RenderingContext rc, List<FetchedFile> files) {
     this.context = context;
     this.rc = rc;
-    this.cu = cu;
     this.files = files;
     long start = System.currentTimeMillis();
     try {
@@ -1281,7 +1278,7 @@ public class DBBuilder {
               if (col.getVersionIndex() > 0) {
                 c.setVersion(rs.getString(col.getVersionIndex()));
               }
-              new DataRenderer(rc).renderDataType(new RenderingStatus(), td, ResourceWrapper.forType(cu, c));
+              new DataRenderer(rc).renderDataType(new RenderingStatus(), td, ResourceWrapper.forType(context, c));
               break;
             case Markdown:
               td.markdown(s, "sql");

@@ -27,7 +27,7 @@ import org.hl7.fhir.igtools.publisher.modules.xver.XVerAnalysisEngine.MultiRowRe
 import org.hl7.fhir.model.fml.StructureMap;
 import org.hl7.fhir.services.conformance.profile.BindingResolution;
 import org.hl7.fhir.services.conformance.profile.ProfileKnowledgeProvider;
-import org.hl7.fhir.services.context.ContextUtilities;
+import org.hl7.fhir.services.utilities.StructureDefinitionUtilities;
 import org.hl7.fhir.services.context.IWorkerContext;
 import org.hl7.fhir.model.extensions.ExtensionDefinitions;
 import org.hl7.fhir.model.extensions.ExtensionUtilities;
@@ -72,7 +72,7 @@ import org.hl7.fhir.utilities.filesystem.ManagedFileAccess;
 public class CrossVersionModule implements IPublisherModule, ProfileKnowledgeProvider {
 
   private XVerAnalysisEngine engine;
-  private ContextUtilities cu;
+  private IWorkerContext worker;
 
   public CrossVersionModule() {
     engine = new XVerAnalysisEngine();
@@ -99,14 +99,14 @@ public class CrossVersionModule implements IPublisherModule, ProfileKnowledgePro
       if (engine.process(path)) {
         ImplementationGuide ig;
         try (FileInputStream in = ManagedFileAccess.inStream(Utilities.path(path, "input", "xver-ig.xml"))) {
-          ig = (ImplementationGuide) new XmlParser(cu.getWorker().getModelContext()).parse(in);
+          ig = (ImplementationGuide) new XmlParser(worker.getModelContext()).parse(in);
         }
         ImplementationGuideDefinitionPageComponent resPage = ig.getPageByName("cross-version-resources.html");
         ImplementationGuideDefinitionPageComponent dtPage = ig.getPageByName("cross-version-types.html");
         resPage.getPageList().clear();
         dtPage.getPageList().clear();
         
-        cu = new ContextUtilities(engine.getVdr5());
+        worker = engine.getVdr5();
         engine.logProgress("Generating fragments");
         FileUtilities.createDirectory(Utilities.path(path, "temp", "xver-qa"));
         genChainsHtml(path, "cross-version-chains-all", false, false);
@@ -123,19 +123,19 @@ public class CrossVersionModule implements IPublisherModule, ProfileKnowledgePro
         FileUtilities.createDirectory(Utilities.path(path, "temp", "xver", "x-extensions"));
         for (StructureDefinition sd : engine.getExtensions()) {
           try (FileOutputStream out = ManagedFileAccess.outStream(Utilities.path(path, "temp", "xver", "x-extensions", "StructureDefinition-"+sd.getId()+".json"))) {
-            new JsonParser(cu.getWorker().getModelContext()).setOutputStyle(OutputStyle.PRETTY).compose(out, sd);
+            new JsonParser(worker.getModelContext()).setOutputStyle(OutputStyle.PRETTY).compose(out, sd);
           }
           genExtensionPage(path, sd);
         }  
         for (ValueSet vs : engine.getNewValueSets().values()) {
           try (FileOutputStream out = ManagedFileAccess.outStream(Utilities.path(path, "temp", "xver", "x-extensions", "ValueSet-"+vs.getId()+".json"))) {
-            new JsonParser(cu.getWorker().getModelContext()).setOutputStyle(OutputStyle.PRETTY).compose(out, vs);
+            new JsonParser(worker.getModelContext()).setOutputStyle(OutputStyle.PRETTY).compose(out, vs);
           }
         }
         genSummaryPages(path);
         genZips(path); 
         try (FileOutputStream out = ManagedFileAccess.outStream(Utilities.path(path, "input", "xver-ig.xml"))) {
-          new XmlParser(cu.getWorker().getModelContext()).setOutputStyle(OutputStyle.PRETTY).compose(out, ig);
+          new XmlParser(worker.getModelContext()).setOutputStyle(OutputStyle.PRETTY).compose(out, ig);
         }
 
         return true;
@@ -238,10 +238,10 @@ public class CrossVersionModule implements IPublisherModule, ProfileKnowledgePro
     RenderingContext rc = new RenderingContext(engine.getVdr5(), new RendererFactory(),  new MarkDownProcessor(Dialect.COMMON_MARK), null, "http://hl7.org/fhir", "", null, ResourceRendererMode.TECHNICAL, GenerationRules.IG_PUBLISHER);
     rc.setPkp(this);
     var sdr = new org.hl7.fhir.services.renderers.StructureDefinitionRenderer(rc);
-    body.add(sdr.generateTable(new RenderingStatus(), "todo", sd, true,  Utilities.path(path, "temp", "xver-qa"), false, "Extension", false, "http://hl7.org/fhir", "", false, false, null, false, rc, "", ResourceWrapper.forResource(rc.getContextUtilities(), sd), "CV"));
+    body.add(sdr.generateTable(new RenderingStatus(), "todo", sd, true,  Utilities.path(path, "temp", "xver-qa"), false, "Extension", false, "http://hl7.org/fhir", "", false, false, null, false, rc, "", ResourceWrapper.forResource(rc.getWorker(), sd), "CV"));
     body.hr();
     
-    body.pre().tx(new JsonParser(cu.getWorker().getModelContext()).setOutputStyle(OutputStyle.PRETTY).composeString(sd));
+    body.pre().tx(new JsonParser(worker.getModelContext()).setOutputStyle(OutputStyle.PRETTY).composeString(sd));
     FileUtilities.stringToFile(new XhtmlComposer(false, true).compose(wrapPage(body, sd.getName())), fn);
   }
 
@@ -760,22 +760,22 @@ public class CrossVersionModule implements IPublisherModule, ProfileKnowledgePro
 
   @Override
   public boolean isDatatype(String typeSimple) {
-    return !cu.isDatatype(typeSimple);
+    return !StructureDefinitionUtilities.isDatatype(worker, typeSimple);
   }
 
   @Override
   public boolean isPrimitiveType(String typeSimple) {
-    return cu.isPrimitiveType(typeSimple);
+    return worker.isPrimitiveType(typeSimple);
   }
 
   @Override
   public boolean isResource(String typeSimple) {
-    return cu.isResource(typeSimple);
+    return worker.typeServices().isResource(typeSimple);
   }
 
   @Override
   public boolean hasLinkFor(String typeSimple) {
-    return !cu.isPrimitiveType(typeSimple);
+    return !worker.isPrimitiveType(typeSimple);
   }
 
   @Override

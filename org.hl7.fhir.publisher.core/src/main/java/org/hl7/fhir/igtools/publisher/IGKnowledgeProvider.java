@@ -30,7 +30,7 @@ import org.hl7.fhir.igtools.templates.Template;
 import org.hl7.fhir.services.conformance.profile.BindingResolution;
 import org.hl7.fhir.services.conformance.profile.ProfileKnowledgeProvider;
 import org.hl7.fhir.services.conformance.profile.ProfileUtilities;
-import org.hl7.fhir.services.context.ContextUtilities;
+import org.hl7.fhir.services.utilities.StructureDefinitionUtilities;
 import org.hl7.fhir.services.context.IWorkerContext;
 import org.hl7.fhir.services.elementmodel.Element;
 import org.hl7.fhir.services.elementmodel.ParserBase;
@@ -77,7 +77,6 @@ public class IGKnowledgeProvider implements ProfileKnowledgeProvider, ParserBase
   private List<FetchedFile> files;
   private IPublisherModule module;
   private Map<String, List<ExtensionUsage>> coreExtensionMap;
-  private ContextUtilities contextUtilities;
   
   public IGKnowledgeProvider(IWorkerContext context, String pathToSpec, String canonical, JsonObject igs, List<ValidationMessage> errors, boolean noXhtml, Template template, List<String> listedURLExemptions, String altCanonical, List<FetchedFile> files,
                              IPublisherModule module, XVerExtensionManager xver) throws Exception {
@@ -98,7 +97,6 @@ public class IGKnowledgeProvider implements ProfileKnowledgeProvider, ParserBase
     }
     this.xver = xver;
     this.module = module;
-    contextUtilities = new ContextUtilities(context);
   }
   
   private void loadPaths(JsonObject igs) throws Exception {
@@ -544,7 +542,7 @@ public class IGKnowledgeProvider implements ProfileKnowledgeProvider, ParserBase
     StructureDefinition sd = context.fetchResource(StructureDefinition.class, ProfileUtilities.sdNs(name, null), VersionResolutionRules.defaultRule());
     if (sd != null && sd.hasWebPath())
         return sd.getWebPath();
-    sd = contextUtilities.findType(name);
+    sd = StructureDefinitionUtilities.findType(context, name);
     if (sd != null && sd.hasWebPath())
       return sd.getWebPath();
     brokenLinkMessage(corepath, name, false);
@@ -812,7 +810,7 @@ public class IGKnowledgeProvider implements ProfileKnowledgeProvider, ParserBase
   }
   @Override
   public String getLinkForUrl(String corePath, String s) {
-    return new ContextUtilities(context).getLinkForUrl(corePath, s);
+    return StructureDefinitionUtilities.getLinkForUrl(context, s);
   }
 
   public Set<String> summaryRows() {

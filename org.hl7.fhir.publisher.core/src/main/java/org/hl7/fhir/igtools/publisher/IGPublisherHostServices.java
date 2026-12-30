@@ -1,9 +1,5 @@
 package org.hl7.fhir.igtools.publisher;
 
-import org.hl7.fhir.services.validation.ValidatorSession;
-import org.hl7.fhir.validation.ValidatorSettings;
-import org.hl7.fhir.validation.instance.InstanceValidator;
-import org.hl7.fhir.validation.ValidationFrame;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -21,7 +17,6 @@ import org.hl7.fhir.services.fhirpath.ExpressionNode.CollectionStatus;
 import org.hl7.fhir.model.core.*;
 import org.hl7.fhir.utilities.Utilities;
 import org.hl7.fhir.utilities.fhirpath.FHIRPathConstantEvaluationMode;
-import org.hl7.fhir.utilities.validation.ValidationMessage;
 
 public class IGPublisherHostServices extends BaseHostServices {
   
@@ -94,19 +89,15 @@ public class IGPublisherHostServices extends BaseHostServices {
     return null;
   }
 
+  /**
+   * Not called: these services are only given to the validator, and the validator answers conformsTo() itself, on
+   * the frame (and so the session) of the validation that is evaluating the expression - see
+   * InstanceValidator.ValidatorHostServices.conformsToProfile(). If the publisher ever evaluates conformsTo() on an
+   * engine of its own with these services, this needs to validate on the publisher's session
+   */
   @Override
   public boolean conformsToProfile(FHIRPathEngine engine, Object appContext, Base item, String url) throws FHIRException {
-    InstanceValidator val = new InstanceValidator(context, null, null);
-    List<ValidationMessage> valerrors = new ArrayList<ValidationMessage>();
-    if (item instanceof Resource) {
-      val.validate(new ValidationFrame(new ValidatorSettings(), new ValidatorSession(), appContext, valerrors), (Resource) item, url);
-      boolean ok = true;
-      for (ValidationMessage v : valerrors) {
-        ok = ok && !v.getLevel().isError();
-      }
-      return ok;
-    }
-    throw new NotImplementedException("Not done yet (IGPublisherHostServices.conformsToProfile), when item is element");
+    throw new NotImplementedException("conformsTo() is answered by the validator, not by IGPublisherHostServices");
   }
 
   @Override
@@ -118,7 +109,7 @@ public class IGPublisherHostServices extends BaseHostServices {
   public Base findContainingResource(Object appContext, Base item) {
     if (item instanceof Element element) {
       while (element != null && !element.isResource()) {
-        element = element.getParentForValidator();
+        element = element.getParent();
       }
       if (element != null) {
         return element;

@@ -9,7 +9,7 @@ import java.util.Collections;
 import java.util.List;
 
 import org.hl7.fhir.exceptions.FHIRException;
-import org.hl7.fhir.services.context.ContextUtilities;
+import org.hl7.fhir.services.utilities.StructureDefinitionUtilities;
 import org.hl7.fhir.services.context.IWorkerContext;
 import org.hl7.fhir.model.core.ImplementationGuide;
 import org.hl7.fhir.model.core.ImplementationGuide.GuidePageGeneration;
@@ -27,7 +27,6 @@ public class PageFactory {
   private String source;
   private JsonObject json;
   private IWorkerContext context;
-  private ContextUtilities utils;
   private String dir;
   
   public PageFactory(String filename, String dir) throws JsonException, IOException {
@@ -42,7 +41,6 @@ public class PageFactory {
 
   public void setContext(IWorkerContext context) {
     this.context = context;
-    utils = new ContextUtilities(context);
   }
 
   private String itemFactory() {
@@ -133,11 +131,11 @@ public class PageFactory {
   }
 
   private List<String> itemsForCanonicalResources() {
-    return utils.getCanonicalResourceNames();
+    return context.typeServices().getCanonicalResourceNames();
   }
   
   private List<String> itemsForTypes() {
-    return utils.getTypeNames();
+    return StructureDefinitionUtilities.getTypeNames(context);
   }
   
   public void execute(String repoSource, ImplementationGuide ig) throws FileNotFoundException, IOException {

@@ -152,7 +152,7 @@ public class StructureDefinitionRenderer extends CanonicalRenderer {
     sdr.setSdMapCache(sdMapCache);
     sdr.setHostMd(this);
     this.specPath = specPath;
-    this.resE = ResourceWrapper.forResource(gen.getContextUtilities(), sd);
+    this.resE = ResourceWrapper.forResource(gen.getWorker(), sd);
   }
 
   /**

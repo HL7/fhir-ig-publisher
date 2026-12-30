@@ -219,7 +219,7 @@ public class TemplateRenderer {
       } else {
         b.append("</b></a>");
       }
-      if (elem.getTypeList().size() == 1 && context.getContextUtilities().isPrimitiveType(elem.typeSummary())) {
+      if (elem.getTypeList().size() == 1 && context.getWorker().isPrimitiveType(elem.typeSummary())) {
         doneType = true;
         b.append(" value=\"[<span style=\"color: darkgreen\"><a href=\"" + getLinkFor(elem.typeSummary()) + "\">" + elem.typeSummary() + "</a></span>]\"/");
       }
@@ -624,7 +624,7 @@ public class TemplateRenderer {
     } else if (type.getWorkingCode().equals("xhtml")) {
       // element contains xhtml
       b.append("\"(Escaped XHTML)\"");
-    } else if (context.getContextUtilities().isPrimitiveType(type.getName())) {
+    } else if (context.getWorker().isPrimitiveType(type.getName())) {
       if (!(type.getName().equals("integer") || type.getName().equals("boolean") || type.getName().equals("decimal")))
         b.append("\"");
       b.append("&lt;<span style=\"color: darkgreen\"><a href=\"" + getLinkFor(type.getName()) + "\">" + type.getName()+ "</a></span>");

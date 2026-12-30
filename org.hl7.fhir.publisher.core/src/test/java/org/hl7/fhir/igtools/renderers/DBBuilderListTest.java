@@ -89,7 +89,7 @@ class DBBuilderListTest {
   }
 
   private DBBuilder db(String name) {
-    return new DBBuilder(new File(dir.toFile(), name).getAbsolutePath(), null, null, null, new ArrayList<>());
+    return new DBBuilder(new File(dir.toFile(), name).getAbsolutePath(), null, null, new ArrayList<>());
   }
 
   @Test
@@ -118,7 +118,7 @@ class DBBuilderListTest {
   @Test
   void rowsAreOnlyCommittedByFinishList() throws SQLException {
     String path = new File(dir.toFile(), "committed.db").getAbsolutePath();
-    DBBuilder db = new DBBuilder(path, null, null, null, new ArrayList<>());
+    DBBuilder db = new DBBuilder(path, null, null, new ArrayList<>());
     List<String> before;
     try (Connection other = DriverManager.getConnection("jdbc:sqlite:" + path)) {
       before = dump(other);
