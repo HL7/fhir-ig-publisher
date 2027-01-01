@@ -25,7 +25,6 @@
   "FHIR/hl7.fhir.r4.pt",
   "HL7/bulk-data",
   "HL7/genomics-reporting",
-  "HL7/fhir-consent-management",
-  "uzinfocom-org/digital-health-integration"
+  "HL7/fhir-consent-management"
 ]
 

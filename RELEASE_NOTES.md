@@ -2,3 +2,5 @@
 * Validator: hints about retired, withdrawn, deprecated, draft and experimental content are reported for every resource that uses the content, not just the first one validated
 * Publisher: documentation for fhir-settings.json (documentation.md)
 * Loader: when apply-version is true, the date of each canonical resource is set to the date of the build as well as its version (the date has to change when the version does). New IG parameter apply-date: true sets the date whether or not the version is applied, and false leaves the dates in the source alone
+* Loader: when the ci-build's list of builds (qas.json) can't be fetched because build.fhir.org can't be found or connected to, the fetch is tried a few more times (over about 20 seconds) before the build goes on without it
+* Terminology Subsystem: when a terminology server can't be found or connected to while fetching its capability statement (e.g. a momentary DNS failure for tx.fhir.org), the fetch is tried a few more times before the build stops; the error now says "capability statement", not "conformance statement"

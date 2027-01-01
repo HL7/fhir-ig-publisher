@@ -89,12 +89,13 @@ runs:
       # a local build, not the ci-build (-auto-ig-build): the ci-build stops at checks most IGs don't pass yet, and then
       # there's no QA to compare. -trust-template all: the IGs run with whatever template they name, trusted or not, so
       # that the QA shows what changed rather than stopping at the template check. Older publishers ignore the parameter.
+      # -threads 4: the delta builds run multi-threaded, so that the threaded code paths are what the QA delta tests.
       # Don't add -force-language until the latest release is later than 3.0.11: up to then the publisher crashes on it
       run: |
         set -o pipefail
         STATUS=0
         SECONDS=0
-        java -Xmx${{ inputs.memory }} -jar ig-publisher.jar -ig ${{ env.TARGET_DIRECTORY }} -trust-template all 2>&1 | tee ${{ github.workspace }}/publisher.log || STATUS=$?
+        java -Xmx${{ inputs.memory }} -jar ig-publisher.jar -ig ${{ env.TARGET_DIRECTORY }} -trust-template all -threads 4 2>&1 | tee ${{ github.workspace }}/publisher.log || STATUS=$?
         # whether it built and how long it took, for the summary of the builds (see upload-all-igs-artifact)
         if [ $STATUS -eq 0 ]; then RESULT=built; else RESULT=failed; fi
         echo "$RESULT $SECONDS" > "${{ github.workspace }}/build.${{ inputs.ref }}.txt"

@@ -657,6 +657,8 @@ public class Publisher extends PublisherBase implements IReferenceResolver, IVal
       // change one finds out at once
       log("Sealing the context");
       pf.context.seal();
+      // sealing generated the snapshots that were still missing: report any that couldn't be generated
+      loader.checkLoadedSnapshots();
       // and so is the validator: its services are settled, and it may be used from more than one thread (-threads)
       pf.validator.seal();
 

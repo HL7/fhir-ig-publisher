@@ -1410,7 +1410,6 @@ public class PublisherIGLoader extends PublisherBase {
     //    smm.setBase2("http://build.fhir.org/ig/HL7/fhir-extensions");
     //    specMaps.add(smm);
     //    System.out.println(" - " + r5e.getCount() + " resources (" + tt.milestone() + ")");
-    checkLoadedSnapshots();
 
     // set up validator;
     IGPublisherHostServices hs = new IGPublisherHostServices(pf.igpkp, pf.fileList, pf.context, new DateTimeType(pf.getExecTime()), new DateType(pf.getExecTime()), new StringType(pf.igpkp.specPath()));
@@ -2617,15 +2616,19 @@ public class PublisherIGLoader extends PublisherBase {
 
 
   /**
-   * This used to generate a snapshot for each loaded profile that didn't have one. For now, it only reports them in
-   * the QA, so that we can find out whether there are any, and so whether anything needs to be done here at all
+   * Reports, in the QA, the profiles that have no snapshot once the context has been sealed. The context generates
+   * the snapshot for a profile that arrives without one: when the profile is first fetched, and for whatever is left,
+   * when the context is sealed (see BaseWorkerContext.seal()). So this is only meaningful after the seal - before it,
+   * a profile that nothing has fetched yet (e.g. example-composition in the core packages, which is published with
+   * only a differential) has no snapshot simply because it hasn't been asked for. What is reported here is the
+   * profiles whose snapshot could not be generated (the reason is in the log)
    */
-  private void checkLoadedSnapshots() {
+  public void checkLoadedSnapshots() {
     for (StructureDefinition sd : StructureDefinitionUtilities.allStructures(pf.context)) {
       if (!sd.hasSnapshot() && sd.hasBaseDefinition()) {
         String pkg = sd.getSourcePackage() == null ? "" : " from package "+sd.getSourcePackage().getVID();
         pf.errors.add(new ValidationMessage(ValidationMessage.Source.Publisher, ValidationMessage.IssueType.INFORMATIONAL, sd.getVersionedUrl(),
-                "The profile "+sd.getVersionedUrl()+pkg+" has no snapshot after the packages were loaded (base = "+sd.getBaseDefinition()+")", ValidationMessage.IssueSeverity.WARNING));
+                "The profile "+sd.getVersionedUrl()+pkg+" has no snapshot: it came without one, and one could not be generated - see the log (base = "+sd.getBaseDefinition()+")", ValidationMessage.IssueSeverity.WARNING));
       }
     }
   }
