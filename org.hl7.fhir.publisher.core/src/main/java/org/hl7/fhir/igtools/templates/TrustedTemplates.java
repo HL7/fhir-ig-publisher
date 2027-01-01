@@ -71,6 +71,7 @@ public class TrustedTemplates {
 //    add("hl7.v2plus.template", null, null);
     add("openehr.fhir.template", "FHIR/openehr.fhir.template", "1.2.0");
     add("ch.fhir.ig.template", "hl7ch/ig-template", "0.7.1"); // Oliver Egger
+    add("uz.dhp.template", "uzinfocom-org/dhp-ig-template", null); // Vadim Peretokin
   }
 
   public static boolean isTrusted(String packageId) {
