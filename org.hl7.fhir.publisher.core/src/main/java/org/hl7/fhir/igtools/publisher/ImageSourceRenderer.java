@@ -5,11 +5,14 @@ import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.hl7.fhir.utilities.FileUtilities;
 import org.hl7.fhir.utilities.filesystem.ManagedFileAccess;
@@ -204,9 +207,39 @@ public class ImageSourceRenderer {
         ByteArrayOutputStream os = new ByteArrayOutputStream();
         diagram.exportDiagram(os, i, format);
         int n = index + i;
-        images.add(new RenderedImage(n == 0 ? name+".svg" : name+"_"+String.format("%03d", n)+".svg", os.toByteArray(), source));
+        String imageName = n == 0 ? name : name+"_"+String.format("%03d", n);
+        String svg = new String(os.toByteArray(), StandardCharsets.UTF_8);
+        images.add(new RenderedImage(imageName+".svg", uniqueIds(svg, imageName).getBytes(StandardCharsets.UTF_8), source));
       }
     }
+  }
+
+  private static final Pattern ID = Pattern.compile(" id=\"([^\"]+)\"");
+  private static final Pattern ID_REF = Pattern.compile("(url\\(#|href=\"#)([^)\"]+)");
+  private static final Pattern ENTITY_REF = Pattern.compile("( data-entity-(?:1|2|uid)=\")([^\"]+)\"");
+  private static final Pattern ARIA_REF = Pattern.compile("( aria-(?:activedescendant|controls|describedby|details|errormessage|flowto|labelledby|owns)=\")([^\"]*)\"");
+
+  /**
+   * PlantUML numbers the ids in each diagram afresh (ent0002, lnk6, part1-head, msg1, A-to-B...), so a page that
+   * includes two diagrams has the same ids twice. Prefix them, and what refers to them (url(#id), href="#id", the
+   * data-entity-* attributes, which name entities, and the aria attributes that list ids - PlantUML doesn't write
+   * those yet), with the image's name, which is unique in the IG
+   */
+  static String uniqueIds(String svg, String imageName) {
+    Set<String> ids = new HashSet<>();
+    Matcher m = ID.matcher(svg);
+    while (m.find()) {
+      ids.add(m.group(1));
+    }
+    if (ids.isEmpty()) {
+      return svg;
+    }
+    String prefix = imageName.replaceAll("[^A-Za-z0-9_-]", "_")+"-";
+    svg = ID.matcher(svg).replaceAll(r -> Matcher.quoteReplacement(" id=\""+prefix+r.group(1)+"\""));
+    svg = ID_REF.matcher(svg).replaceAll(r -> Matcher.quoteReplacement(ids.contains(r.group(2)) ? r.group(1)+prefix+r.group(2) : r.group()));
+    svg = ENTITY_REF.matcher(svg).replaceAll(r -> Matcher.quoteReplacement(r.group(1)+prefix+r.group(2)+"\""));
+    return ARIA_REF.matcher(svg).replaceAll(r -> Matcher.quoteReplacement(r.group(1)
+        +Pattern.compile("\\S+").matcher(r.group(2)).replaceAll(t -> ids.contains(t.group()) ? prefix+t.group() : t.group())+"\""));
   }
 
   /**
