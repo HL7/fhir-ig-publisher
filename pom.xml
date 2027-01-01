@@ -740,6 +740,7 @@
             <plugin>
                 <groupId>org.owasp</groupId>
                 <artifactId>dependency-check-maven</artifactId>
+                <version>12.2.1</version>
                 <reportSets>
                     <reportSet>
                         <reports>

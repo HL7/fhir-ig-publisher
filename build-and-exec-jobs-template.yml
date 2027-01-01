@@ -37,6 +37,18 @@ jobs:
               npm install -g fsh-sushi
             displayName: 'fsh-sushi install'
 
+          # Only the downloads are retried, so a build or test failure still fails the job first time
+          - task: Maven@4
+            displayName: 'Download dependencies'
+            retryCountOnTaskFailure: 3
+            inputs:
+              mavenPomFile: 'pom.xml'
+              javaHomeOption: 'JDKVersion'
+              jdkVersionOption: '${{execTest.jdkVersion}}'
+              jdkArchitectureOption: 'x64'
+              publishJUnitResults: false
+              goals: 'dependency:go-offline'
+
           # Runs 'mvn install'
           - task: Maven@4
             displayName: 'Build project'
