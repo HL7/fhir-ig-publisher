@@ -12,7 +12,6 @@ public class CliParams {
 
 	public static final String THREADS = "-threads";
 	public static final String THREADED = "-threaded";
-	public static final int OPTIMAL_THREADS = 10;
 
 	public static String getNamedParam(String[] args, String param) {
 	  boolean found = false;
